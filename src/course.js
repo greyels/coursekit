@@ -21,6 +21,27 @@ export function place(points, type, pos, after, pool = new Map()) {
   return next
 }
 
+// Find the leg under a position. The gap keeps clear of the markers at both ends.
+export function nearestLeg(points, pos, reach, gap) {
+  let hit = null
+  for (let i = 1; i < points.length; i++) {
+    const a = points[i - 1],
+      b = points[i],
+      length = distance(a, b)
+    if (length <= 2 * gap) continue
+    const ux = (b.x - a.x) / length,
+      uy = (b.y - a.y) / length
+    const along = clamp((pos.x - a.x) * ux + (pos.y - a.y) * uy, gap, length - gap)
+    const at = { x: a.x + ux * along, y: a.y + uy * along }
+    const d = distance(at, pos)
+    if (d <= reach) {
+      reach = d
+      hit = { ...at, after: i - 1 }
+    }
+  }
+  return hit
+}
+
 export function legs(points, map) {
   return points.map((p, i) => (i ? distance(p, points[i - 1]) * meterFactor(map) : 0))
 }

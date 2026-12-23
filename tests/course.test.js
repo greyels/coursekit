@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { place, legs, iofXml, validCourse, emptyCourse, total } from '../src/course.js'
+import { place, legs, nearestLeg, iofXml, validCourse, emptyCourse, total } from '../src/course.js'
 
 const map = {
   name: 'A & B',
@@ -55,4 +55,19 @@ test('exports escaped XML, map positions and distances', () => {
     '<MapPosition x="20.00" y="-90.00" unit="mm"/>',
   ])
     assert.ok(text.includes(s), s)
+})
+
+test('finds the leg under a position and keeps clear of the markers', () => {
+  const points = [
+    { x: 0, y: 0 },
+    { x: 100, y: 0 },
+    { x: 100, y: 100 },
+    { x: 110, y: 100 },
+  ]
+  assert.deepEqual(nearestLeg(points, { x: 40, y: 5 }, 8, 10), { x: 40, y: 0, after: 0 })
+  assert.deepEqual(nearestLeg(points, { x: 97, y: 50 }, 8, 10), { x: 100, y: 50, after: 1 })
+  assert.equal(nearestLeg(points, { x: 40, y: 9 }, 8, 10), null)
+  assert.equal(nearestLeg(points, { x: 1, y: 0 }, 8, 10), null)
+  assert.equal(nearestLeg(points, { x: 105, y: 100 }, 8, 10), null)
+  assert.equal(nearestLeg([], { x: 0, y: 0 }, 8, 10), null)
 })

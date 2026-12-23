@@ -496,6 +496,9 @@ footer button svg {
 .surface.select [data-point] {
   cursor: move;
 }
+.surface.select.onLeg {
+  cursor: copy;
+}
 .surface img {
   position: absolute;
   pointer-events: none;
