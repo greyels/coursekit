@@ -14,7 +14,7 @@ concurrency:
 
 env:
   WRANGLER: npx --yes wrangler@4.173.1
-  PROJECT: coursekit
+  PROJECT: olcoursekit
 
 jobs:
   deploy:
