@@ -1,6 +1,6 @@
 # Coursekit
 
-Open [dist/index.html](dist/index.html) in a recent desktop browser. The app runs offline. The HTML file contains the map reader, the editor, a font and a fictional practice map. It has no server or account.
+Build the app first (see [Development](#development)). Then open `dist/index.html` in a recent desktop browser. The app runs offline. The HTML file contains the map reader, the editor, a font and a fictional practice map. It has no server or account.
 
 ## Plan a course
 
@@ -102,3 +102,9 @@ TEST_MAP=/path/to/map.ocd TEST_SCALE=7,500 npm run test:browser
 ```
 
 The build includes third-party notices in the HTML. The OCAD reader and renderer come from [ocad2geojson](https://github.com/perliedman/ocad2geojson) under AGPL-3.0-or-later.
+
+## License
+
+Coursekit is licensed under the GNU Affero General Public License, version 3 or later (AGPL-3.0-or-later). See [LICENSE](LICENSE).
+
+The control description pictograms have their own credits and terms. See [SYMBOLS-LICENSE.txt](SYMBOLS-LICENSE.txt).
