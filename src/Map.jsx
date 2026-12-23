@@ -1,0 +1,707 @@
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { createRoot } from 'react-dom/client'
+import { flushSync } from 'react-dom'
+import {
+  Crop,
+  MousePointer2,
+  Hand,
+  Plus,
+  Minus,
+  Maximize,
+  Layers,
+  Check,
+  X,
+  Scan,
+} from 'lucide-react'
+import { clamp, distance, meterFactor } from './course.js'
+import { symbolSizes, legendLayout } from './appearance.js'
+import { LegendDialog, LegendGraphic } from './Legend.jsx'
+import { printPlan, localCourse } from './print.js'
+import { download } from './io.js'
+
+export const purple = '#ac169f'
+export function SymbolIcon({ type, number }) {
+  return (
+    <span className="symbol">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+        {type === 'start' ? (
+          <path d="M12 2.8 22 20H2Z" strokeLinejoin="round" />
+        ) : (
+          <>
+            <circle cx="12" cy="12" r="9.5" />
+            {type === 'finish' && <circle cx="12" cy="12" r="6" />}
+          </>
+        )}
+      </svg>
+      {number && <b>{number}</b>}
+    </span>
+  )
+}
+
+export function Overlay({
+  points,
+  radius: r,
+  numberSize = r * 1.45,
+  selected,
+  numbers = true,
+  preview,
+  printing = false,
+  overview = false,
+}) {
+  const size = (p) => (p.type === 'control' ? r : r * 1.25)
+  const lines = overview
+    ? []
+    : points.slice(1).map((b, j) => {
+        const a = points[j],
+          d = distance(a, b)
+        if (d <= size(a) + size(b)) return null
+        const ux = (b.x - a.x) / d,
+          uy = (b.y - a.y) / d
+        return (
+          <line
+            key={j}
+            x1={a.x + ux * size(a)}
+            y1={a.y + uy * size(a)}
+            x2={b.x - ux * size(b)}
+            y2={b.y - uy * size(b)}
+          />
+        )
+      })
+  const visits = new Map()
+  const labels = []
+  points.forEach((p, i) => {
+    if (p.type !== 'control') return
+    if (!visits.has(p.code)) visits.set(p.code, [])
+    visits.get(p.code).push(i)
+  })
+  const markers = points.map((p, i) => {
+    const prev = points[i - 1],
+      next = points[i + 1]
+    const angle = (q) => Math.atan2(q.y - p.y, q.x - p.x)
+    const turn = next && !overview ? (angle(next) * 180) / Math.PI : -90
+    const indices = visits.get(p.code)
+    if (indices && indices[0] !== i) return null
+    const number = overview
+      ? String(p.code)
+      : indices?.map((j) => j + Number(points[0].type !== 'start')).join('/')
+    const before = prev ? angle(prev) : 0,
+      after = next ? angle(next) : 0
+    const labelAngle = Math.atan2(
+      -Math.sin(before) - Math.sin(after),
+      -Math.cos(before) - Math.cos(after),
+    )
+    const labelSize = number?.length >= 3 ? (numberSize * 1.12) / 1.45 : numberSize
+    const labelRadius = numberSize / 1.45
+    const gap = r + labelRadius * 0.92
+    let dx = Math.cos(labelAngle) * gap,
+      dy = Math.sin(labelAngle) * gap
+    if (indices && (overview || printing || indices.length > 1)) {
+      // Prefer the outside of a bend, then try other angles to avoid ink.
+      const halfWidth = Math.min(2.1 * labelRadius, number.length * labelSize * 0.32)
+      let min = Infinity
+      for (let k = 0; k < 16; k++) {
+        const a =
+          (overview ? -Math.PI / 4 : labelAngle) +
+          (Math.ceil(k / 2) * (k % 2 ? 1 : -1) * Math.PI) / 8
+        const reach =
+          r +
+          labelRadius * 0.85 +
+          Math.abs(Math.cos(a)) * Math.max(0, halfWidth - 0.42 * labelRadius)
+        const x = p.x + reach * Math.cos(a),
+          y = p.y + reach * Math.sin(a)
+        let cost = k
+        for (const q of points)
+          if (
+            q !== p &&
+            Math.abs(x - q.x) < halfWidth + 1.35 * r &&
+            Math.abs(y - q.y) < r * 1.25 + labelRadius * 0.75
+          )
+            cost += 100
+        for (const q of labels)
+          if (
+            Math.abs(x - q.x) < halfWidth + q.halfWidth + 0.2 * r &&
+            Math.abs(y - q.y) < 1.6 * labelRadius
+          )
+            cost += 150
+        if (!overview)
+          for (let j = 1; j < points.length; j++) {
+            const u = points[j - 1],
+              v = points[j],
+              vx = v.x - u.x,
+              vy = v.y - u.y
+            const t = clamp(((x - u.x) * vx + (y - u.y) * vy) / (vx * vx + vy * vy || 1), 0, 1)
+            if (
+              Math.abs(x - u.x - t * vx) < halfWidth + 0.25 * r &&
+              Math.abs(y - u.y - t * vy) < 0.9 * labelRadius
+            )
+              cost += 50
+          }
+        if (cost < min) {
+          min = cost
+          dx = x - p.x
+          dy = y - p.y
+        }
+        if (cost === k) break
+      }
+      labels.push({ x: p.x + dx, y: p.y + dy, halfWidth })
+    }
+    return (
+      <g key={i} transform={`translate(${p.x} ${p.y})`} data-point={i}>
+        {(selected === i || indices?.includes(selected)) && (
+          <circle
+            r={size(p) + 5}
+            stroke="#fb692d"
+            strokeWidth="2"
+            strokeDasharray="4 3"
+            fill="#ffffff38"
+          />
+        )}
+        {p.type === 'start' ? (
+          <polygon
+            points={`${1.25 * r},0 ${-0.625 * r},${-1.08 * r} ${-0.625 * r},${1.08 * r}`}
+            transform={`rotate(${turn})`}
+          />
+        ) : (
+          <circle r={size(p)} />
+        )}
+        {p.type === 'finish' && <circle r={r * 0.89} />}
+        {p.type === 'control' && numbers && (
+          <text
+            x={dx}
+            y={dy + labelRadius * 0.43}
+            fontFamily="Arial, sans-serif"
+            fontSize={labelSize}
+            fontWeight="bold"
+            textAnchor="middle"
+            fill={purple}
+            stroke="white"
+            strokeWidth={labelRadius * 0.22}
+            paintOrder="stroke"
+            textLength={number.length > 5 ? 4.1 * labelRadius : undefined}
+            lengthAdjust="spacingAndGlyphs"
+          >
+            {number}
+          </text>
+        )}
+        {!printing && <circle r={size(p) + 4} fill="transparent" stroke="none" />}
+      </g>
+    )
+  })
+  return (
+    <g fill="none" stroke={purple} strokeWidth={r * 0.17} strokeLinejoin="round">
+      {lines}
+      {markers}
+      {preview && <circle cx={preview.x} cy={preview.y} r={r} strokeDasharray="4 3" opacity=".8" />}
+    </g>
+  )
+}
+
+function svgMarkup(element) {
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  flushSync(() => root.render(element))
+  const svg = host.innerHTML
+  root.unmount()
+  return svg
+}
+
+export function courseLayer(map, course, legend) {
+  const { radius, numberSize } = symbolSizes(course)
+  return svgMarkup(
+    <svg
+      width={map.width}
+      height={map.height}
+      viewBox={`0 0 ${map.width} ${map.height}`}
+      xmlns="http://www.w3.org/2000/svg"
+    >
+      <Overlay
+        points={course.points}
+        radius={map.units * radius}
+        numberSize={map.units * numberSize}
+        printing
+        overview={course.overview}
+      />
+      <g transform={`scale(${map.units})`}>
+        <LegendGraphic legend={legend} />
+      </g>
+    </svg>,
+  )
+}
+
+// The SVG, PNG and PDF use the same source rectangle and symbol size.
+function mapGraphic(map, course) {
+  if (!course.printArea) {
+    const frame = { w: map.width / map.units, h: map.height / map.units }
+    const points = course.points.map((p) => ({ x: p.x / map.units, y: p.y / map.units }))
+    const legend = legendLayout(map, course, frame, points)
+    if (legend.overflow)
+      throw Error('The legend does not fit the map. Set a print area or hide some entries.')
+    return {
+      width: map.width,
+      height: map.height,
+      units: map.units,
+      svg: map.svg,
+      overlay: courseLayer(map, course, legend),
+    }
+  }
+  const plan = printPlan(map, course)
+  const { frame, units, x, y } = plan
+  const width = frame.w * units,
+    height = frame.h * units
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${frame.w}" height="${frame.h}" viewBox="${x} ${y} ${width} ${height}" overflow="hidden">${map.svg}</svg>`
+  const paper = { width: frame.w, height: frame.h, units: 1 }
+  return { ...paper, svg, overlay: courseLayer(paper, localCourse(plan), plan.legend) }
+}
+
+export function exportVector(map, course) {
+  const { width, height, units, svg, overlay } = mapGraphic(map, course)
+  const result = `<svg xmlns="http://www.w3.org/2000/svg" width="${width / units}mm" height="${height / units}mm" viewBox="0 0 ${width} ${height}" overflow="hidden">
+    <rect width="100%" height="100%" fill="white"/>
+    ${svg}
+    ${overlay}
+  </svg>`
+  download(result, course.name + '.svg', 'image/svg+xml')
+}
+
+export async function exportImage(map, course) {
+  const graphic = mapGraphic(map, course)
+  const canvas = document.createElement('canvas')
+  const s = Math.min(
+    6000 / Math.max(graphic.width, graphic.height),
+    Math.sqrt(18000000 / (graphic.width * graphic.height)),
+  )
+  canvas.width = Math.max(1, Math.round(graphic.width * s))
+  canvas.height = Math.max(1, Math.round(graphic.height * s))
+  const ctx = canvas.getContext('2d', { willReadFrequently: true })
+  ctx.fillStyle = 'white'
+  ctx.fillRect(0, 0, canvas.width, canvas.height)
+  async function draw(svg) {
+    const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }))
+    try {
+      const img = new Image()
+      img.src = url
+      await img.decode()
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height)
+    } finally {
+      URL.revokeObjectURL(url)
+    }
+  }
+  await draw(graphic.svg)
+  await draw(graphic.overlay)
+  const png = await new Promise((resolve) => canvas.toBlob(resolve))
+  if (!png) throw Error('Image export failed.')
+  download(png, course.name + '.png', 'image/png')
+}
+
+const tools = [
+  ['select', 'Select', MousePointer2],
+  ['pan', 'Pan', Hand],
+  ['start', 'Start'],
+  ['control', 'Control'],
+  ['finish', 'Finish'],
+]
+export function MapView({
+  map,
+  course,
+  points,
+  tool,
+  setTool,
+  selected,
+  select,
+  move,
+  add,
+  edit,
+  focus,
+  viewRef,
+  onArea,
+  onAppearance,
+  areaSet,
+  onScale,
+  available,
+}) {
+  const wrap = useRef(),
+    drag = useRef(),
+    touches = useRef(new Map())
+  const [size, setSize] = useState({ w: 0, h: 0 })
+  const [view, setView] = useState(null)
+  const [draft, setDraft] = useState(null)
+  const [preview, setPreview] = useState(null)
+  const [image, setImage] = useState('')
+  const [layers, setLayers] = useState(false)
+  const [numbers, setNumbers] = useState(true)
+  const [opacity, setOpacity] = useState(100)
+  const { w, h } = size
+  const fit = Math.min(w / map.width, h / map.height)
+  const initial = map.key === 'demo' ? Math.max(fit, Math.min(w / 970, h / 780)) : fit * 0.97
+  const v = view || { x: map.width / 2, y: map.height / 2, s: initial }
+  useLayoutEffect(() => {
+    viewRef.current = { ...v, width: w / v.s, height: h / v.s }
+  }, [v, w, h])
+  const offset = { x: w / 2 - v.x * v.s, y: h / 2 - v.y * v.s }
+  const actual = draft || points
+  const screen = (p) => ({ ...p, x: p.x * v.s + offset.x, y: p.y * v.s + offset.y })
+  const local = (e) => {
+    const rect = wrap.current.getBoundingClientRect()
+    return { x: e.clientX - rect.left, y: e.clientY - rect.top }
+  }
+  const position = (p) => ({ x: (p.x - offset.x) / v.s, y: (p.y - offset.y) / v.s })
+  const inside = (p) => p.x >= 0 && p.x <= map.width && p.y >= 0 && p.y <= map.height
+  const scale = meterFactor(map) / v.s
+  const unit = Math.pow(10, Math.floor(Math.log10(scale * 115)))
+  const scaleBar = [5, 2, 1].find((n) => n * unit <= scale * 115) * unit
+  const symbols = symbolSizes(course)
+  const [showLegend, setShowLegend] = useState(true)
+  const [legendEdit, setLegendEdit] = useState(null)
+  const legendCourse = {
+    ...course,
+    points: actual,
+    appearance: legendEdit?.appearance ?? course.appearance,
+  }
+  const legendScale = w < 600 ? 2.3 : 3.15
+  const legendOrigin = { x: 16, y: w < 600 ? 100 : 78 }
+  const legendFrame = {
+    w: (w - legendOrigin.x - 76) / legendScale,
+    h: (h - legendOrigin.y - 72) / legendScale,
+  }
+  const legend =
+    showLegend && legendFrame.w > 0 && legendFrame.h > 0
+      ? legendLayout(
+          map,
+          legendCourse,
+          legendFrame,
+          actual.map(screen).map((p) => ({
+            x: (p.x - legendOrigin.x) / legendScale,
+            y: (p.y - legendOrigin.y) / legendScale,
+          })),
+        )
+      : null
+  const screenUnit =
+    clamp(3 * map.units * v.s, map.key === 'demo' ? (w < 500 ? 12 : 16) : 9, 36) / 3
+  const placing = !['select', 'pan'].includes(tool)
+  function zoom(factor, center = { x: w / 2, y: h / 2 }) {
+    const s = clamp(v.s * factor, fit * 0.5, fit * 128)
+    const p = position(center)
+    setView({ s, x: p.x + (w / 2 - center.x) / s, y: p.y + (h / 2 - center.y) / s })
+    setPreview(null)
+  }
+  function fitCourse() {
+    const x = points.map((p) => p.x),
+      y = points.map((p) => p.y)
+    const x1 = Math.min(...x),
+      x2 = Math.max(...x),
+      y1 = Math.min(...y),
+      y2 = Math.max(...y)
+    setView({
+      x: (x1 + x2) / 2,
+      y: (y1 + y2) / 2,
+      s: Math.min(
+        Math.max(80, w - 120) / (x2 - x1 || 1),
+        Math.max(80, h - 220) / (y2 - y1 || 1),
+        fit * 32,
+      ),
+    })
+  }
+  useLayoutEffect(() => {
+    const observer = new ResizeObserver(([entry]) => {
+      const { width: w, height: h } = entry.contentRect
+      setSize({ w, h })
+    })
+    observer.observe(wrap.current)
+    return () => observer.disconnect()
+  }, [])
+  useEffect(() => {
+    const url = URL.createObjectURL(new Blob([map.svg], { type: 'image/svg+xml' }))
+    setImage(url)
+    return () => URL.revokeObjectURL(url)
+  }, [map.svg])
+  useEffect(() => {
+    if (focus?.all && points.length) fitCourse()
+    else if (focus && points[focus.i]) {
+      const p = points[focus.i]
+      setView({ ...v, x: p.x, y: p.y })
+    }
+  }, [focus])
+  useEffect(() => {
+    setPreview(null)
+  }, [tool])
+  useEffect(() => {
+    const node = wrap.current
+    const wheel = (e) => {
+      e.preventDefault()
+      zoom(Math.exp(-clamp(e.deltaY, -240, 240) * 0.002), local(e))
+    }
+    node.addEventListener('wheel', wheel, { passive: false })
+    return () => node.removeEventListener('wheel', wheel)
+  })
+  function down(e) {
+    if (e.button !== 0 && e.button !== 1) return
+    setLayers(false)
+    const p = local(e)
+    touches.current.set(e.pointerId, p)
+    e.currentTarget.setPointerCapture(e.pointerId)
+    if (touches.current.size > 1) {
+      const [a, b] = touches.current.values()
+      drag.current = { pinch: distance(a, b) }
+      setDraft(null)
+      return
+    }
+    const hit = tool === 'select' && e.button === 0 ? e.target.closest('[data-point]') : null
+    const i = hit ? Number(hit.dataset.point) : -1
+    const site = tool === 'control' ? e.target.closest('[data-site]')?.dataset.site : null
+    const activeHit = tool === 'control' ? e.target.closest('[data-point]')?.dataset.point : null
+    const reuse = site
+      ? available.find((q) => q.code === +site)
+      : points[activeHit]?.type === 'control'
+        ? points[activeHit]
+        : null
+    drag.current = { p, i, v, reuse, pan: tool === 'pan' || e.button === 1 }
+    if (i >= 0) select(i)
+    setPreview(null)
+  }
+  function motion(e) {
+    const d = drag.current,
+      p = local(e)
+    if (!d) {
+      setPreview(placing && e.pointerType === 'mouse' && inside(position(p)) ? p : null)
+      return
+    }
+    if (!touches.current.has(e.pointerId)) return
+    touches.current.set(e.pointerId, p)
+    if ('pinch' in d) {
+      const [a, b] = touches.current.values()
+      if (!b) return
+      const length = distance(a, b)
+      if (d.pinch) zoom(length / d.pinch, { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 })
+      d.pinch = length
+      return
+    }
+    if (!d.moved && distance(d.p, p) < 4) return
+    d.moved = true
+    const dx = (p.x - d.p.x) / d.v.s,
+      dy = (p.y - d.p.y) / d.v.s
+    if (d.i >= 0 && (!course.overview || points[d.i].type === 'control')) {
+      const next = points.slice(),
+        old = next[d.i]
+      next[d.i] = {
+        ...old,
+        x: clamp(old.x + dx, 0, map.width),
+        y: clamp(old.y + dy, 0, map.height),
+      }
+      setDraft(next)
+      d.next = next
+    } else setView({ ...d.v, x: d.v.x - dx, y: d.v.y - dy })
+  }
+  function up(e) {
+    touches.current.delete(e.pointerId)
+    const d = drag.current
+    if (!d || touches.current.size) return
+    drag.current = null
+    setDraft(null)
+    if ('pinch' in d || e.type === 'pointercancel') return
+    if (d.next) move(d.next)
+    else if (!d.moved && !d.pan) {
+      if (d.i >= 0) edit(d.i)
+      else if (d.reuse) add(d.reuse)
+      else if (placing && inside(position(local(e)))) add(position(local(e)))
+      else select(null)
+    }
+  }
+  return (
+    <section className="map" aria-label="Course map">
+      <div
+        ref={wrap}
+        className={'surface ' + tool}
+        onPointerDown={down}
+        onPointerMove={motion}
+        onPointerLeave={() => setPreview(null)}
+        onPointerUp={up}
+        onPointerCancel={up}
+      >
+        {image && w > 0 && (
+          <img
+            src={image}
+            alt=""
+            draggable="false"
+            style={{
+              left: offset.x,
+              top: offset.y,
+              width: map.width * v.s,
+              height: map.height * v.s,
+              opacity: opacity / 100,
+            }}
+          />
+        )}
+        <svg className="overlay" width="100%" height="100%">
+          {tool === 'control' &&
+            available.map(screen).map((p) => (
+              <g
+                key={p.code}
+                data-site={p.code}
+                transform={`translate(${p.x} ${p.y})`}
+                style={{ cursor: 'pointer' }}
+              >
+                <circle
+                  r="13"
+                  fill="#fffffff0"
+                  stroke="#424966"
+                  strokeWidth="1.7"
+                  strokeDasharray="4 2"
+                />
+                <text y="3.5" textAnchor="middle" fontSize="10" fontWeight="650" fill="#424966">
+                  {p.code}
+                </text>
+              </g>
+            ))}
+          <Overlay
+            points={actual.map(screen)}
+            overview={course.overview}
+            radius={screenUnit * symbols.radius}
+            numberSize={screenUnit * symbols.numberSize}
+            selected={selected}
+            numbers={numbers}
+            preview={preview}
+          />
+          <g
+            className="editorLegend"
+            onPointerDown={(e) => e.stopPropagation()}
+            onPointerMove={(e) => {
+              e.stopPropagation()
+              setPreview(null)
+            }}
+            transform={`translate(${legendOrigin.x} ${legendOrigin.y}) scale(${legendScale})`}
+          >
+            <LegendGraphic
+              legend={legend}
+              onEdit={(edit) => {
+                setLayers(false)
+                setPreview(null)
+                setLegendEdit({ ...edit, appearance: course.appearance })
+              }}
+            />
+          </g>
+        </svg>
+      </div>
+      {legendEdit && (
+        <LegendDialog
+          edit={legendEdit}
+          map={map}
+          course={legendCourse}
+          change={(appearance) => setLegendEdit({ ...legendEdit, appearance })}
+          close={() => setLegendEdit(null)}
+          save={() => {
+            if (legendEdit.appearance !== course.appearance) onAppearance(legendEdit.appearance)
+            setLegendEdit(null)
+          }}
+        />
+      )}
+      <div className="toolbar float">
+        {tools
+          .filter(([key]) => !course.overview || key === 'select' || key === 'pan')
+          .map(([key, title, Icon]) => (
+            <button
+              key={key}
+              aria-label={title}
+              aria-pressed={tool === key}
+              title={title}
+              onClick={() => setTool(key)}
+              className={tool === key ? 'active' : ''}
+            >
+              {Icon ? (
+                <Icon size={19} fill={key === 'select' ? 'currentColor' : 'none'} />
+              ) : (
+                <>
+                  <SymbolIcon type={key} />
+                  {title}
+                </>
+              )}
+            </button>
+          ))}
+      </div>
+      <div className="compass" title="Map north">
+        <b>N</b>
+        <svg viewBox="0 0 24 34">
+          <path fill="#fa5b29" d="M12 1 3 31 12 25Z" />
+          <path fill="#262b31" d="M12 1 21 31 12 25Z" />
+        </svg>
+      </div>
+      <button
+        className="float layerBtn"
+        aria-label="Map layers"
+        title="Map layers"
+        onClick={() => setLayers(!layers)}
+      >
+        <Layers />
+      </button>
+      {layers && (
+        <div className="layers float">
+          <div className="flex">
+            <strong>Map display</strong>
+            <button aria-label="Close layers" onClick={() => setLayers(false)}>
+              <X />
+            </button>
+          </div>
+          <label>
+            Map opacity <b>{opacity}%</b>
+          </label>
+          <input
+            type="range"
+            min="10"
+            value={opacity}
+            aria-label="Map opacity"
+            onChange={(e) => setOpacity(+e.target.value)}
+          />
+          <button onClick={() => setNumbers(!numbers)}>
+            <span className="check">{numbers && <Check />}</span>Control numbers
+          </button>
+          <button onClick={() => setShowLegend(!showLegend)}>
+            <span className="check">{showLegend && <Check />}</span>Course legend
+          </button>
+        </div>
+      )}
+      <div className="navigation">
+        <button
+          className={'float areaTool' + (areaSet ? ' enabled' : '')}
+          aria-label="Print area"
+          title="Print area"
+          onClick={onArea}
+        >
+          <Crop />
+        </button>
+        {points.length >= 2 && (
+          <button className="float" aria-label="Fit course" title="Fit course" onClick={fitCourse}>
+            <Scan />
+          </button>
+        )}
+        <div className="float zoom">
+          <button aria-label="Zoom in" title="Zoom in" onClick={() => zoom(1.35)}>
+            <Plus />
+          </button>
+          <button aria-label="Zoom out" title="Zoom out" onClick={() => zoom(1 / 1.35)}>
+            <Minus />
+          </button>
+          <button
+            aria-label="Fit map"
+            title="Fit map"
+            onClick={() => setView({ x: map.width / 2, y: map.height / 2, s: fit * 0.97 })}
+          >
+            <Maximize />
+          </button>
+        </div>
+      </div>
+      {w > 0 && (
+        <button className="scale" title="Edit map scale" onClick={onScale}>
+          <span style={{ width: scaleBar / scale }}>{Number(scaleBar.toPrecision(3))} m</span>1:
+          {map.scale.toLocaleString('en-US')}
+        </button>
+      )}
+      {placing && (
+        <button className="float hint" onClick={() => setTool('select')}>
+          {tool === 'control' && available.length
+            ? 'Click a site to reuse or place a new control'
+            : 'Click to place ' + (tool === 'control' ? 'a control' : 'the ' + tool)}
+          <X size={15} />
+        </button>
+      )}
+    </section>
+  )
+}
