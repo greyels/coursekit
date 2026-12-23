@@ -37,3 +37,10 @@ test('the demo describes control 34 as a stream bend', () => {
   const entry = legendEntries(restored(map).courses[0], map).find((e) => e.code === 34)
   assert.deepEqual(entry.symbols, { D: 'stream', F: 'bend' })
 })
+
+test('no cliff faces into the closed hollow north-west of Högåsen', () => {
+  const cliffs = map.features.filter((f) => f.kind === 'cliff')
+  assert.ok(cliffs.length > 30)
+  const here = cliffs.filter(({ coords: [[x, y]] }) => x > 260 && x < 660 && y > 560 && y < 780)
+  assert.deepEqual(here, [])
+})

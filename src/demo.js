@@ -220,6 +220,61 @@ const numbers = (d) => {
   return points
 }
 
+// Fill the ground with water from the map edge and the lakes, lowest places first.
+// Returns whether the ground just below a place is a closed hollow, deeper than one contour.
+function hollows(heights, open, cols, rows) {
+  const level = new Float32Array(cols * rows),
+    parent = new Int32Array(cols * rows).fill(-1),
+    heap = []
+  const push = (k, from, value) => {
+    parent[k] = from
+    level[k] = value
+    let i = heap.push(k) - 1
+    while (i) {
+      const up = (i - 1) >> 1
+      if (level[heap[up]] <= value) break
+      heap[i] = heap[up]
+      i = up
+    }
+    heap[i] = k
+  }
+  const pop = () => {
+    const first = heap[0],
+      last = heap.pop()
+    if (!heap.length) return first
+    let i = 0
+    for (;;) {
+      let next = 2 * i + 1
+      if (next >= heap.length) break
+      if (next + 1 < heap.length && level[heap[next + 1]] < level[heap[next]]) next++
+      if (level[heap[next]] >= level[last]) break
+      heap[i] = heap[next]
+      i = next
+    }
+    heap[i] = last
+    return first
+  }
+  for (let k = 0; k < heights.length; k++) {
+    const i = k % cols,
+      j = (k - i) / cols
+    if (open[k] || !i || !j || i === cols - 1 || j === rows - 1) push(k, k, heights[k])
+  }
+  while (heap.length) {
+    const k = pop(),
+      x = k % cols,
+      y = (k - x) / cols
+    for (let j = Math.max(0, y - 1); j <= Math.min(rows - 1, y + 1); j++)
+      for (let i = Math.max(0, x - 1); i <= Math.min(cols - 1, x + 1); i++) {
+        const next = i + j * cols
+        if (parent[next] < 0) push(next, k, Math.max(level[k], heights[next]))
+      }
+  }
+  return (k, steps) => {
+    for (let n = 0; n <= steps; n++, k = parent[k]) if (level[k] - heights[k] > 1) return true
+    return false
+  }
+}
+
 export function demoMap() {
   const rnd = randomSequence(),
     noise = noiseGenerator(rnd)
@@ -488,6 +543,22 @@ export function demoMap() {
     (heightAt(x + step, y) - heightAt(x - step, y)) / (2 * step),
     (heightAt(x, y + step) - heightAt(x, y - step)) / (2 * step),
   ]
+  // Closed hollows have no slope ticks, so their contours read as a hill. A cliff that faces
+  // into one would seem to face uphill. A coarse grid is enough to find them.
+  const coarse = 3,
+    cols = (gw - 1) / coarse + 1,
+    rows = (gh - 1) / coarse + 1
+  const sample = (grid) =>
+    Float32Array.from(
+      { length: cols * rows },
+      (_, k) => grid[(k % cols) * coarse + Math.floor(k / cols) * coarse * gw],
+    )
+  const inHollow = hollows(sample(heights), sample(water), cols, rows)
+  const facesHollow = (x, y) =>
+    inHollow(
+      Math.round((x + W / 2) / step / coarse) + Math.round((y + H / 2) / step / coarse) * cols,
+      9,
+    )
   const rocky = (x, y) => noise(x - 311, y + 207, 170) + 0.5 * noise(x, y, 55)
 
   const art = []
@@ -576,6 +647,7 @@ export function demoMap() {
     if (taken.some(([a, b]) => Math.abs(a - x) < 14 && Math.abs(b - y) < 14)) continue
     taken.push([x, y])
     counts[kind]++
+    if (kind === 'cliff' && facesHollow(x, y)) continue
     features.push(feature(kind, [xy([x, y])]))
     if (kind === 'cliff') {
       // The cliff line follows the contour. Its tags point downhill.
