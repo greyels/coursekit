@@ -5,16 +5,17 @@ const W = 1800,
 export const demoCourse = {
   name: 'Forest Loop',
   pace: 8,
+  // Controls sit on different feature types, so the legend shows varied pictograms.
   points: [
-    [-178, 215],
-    [-318, 64],
-    [-243, -147],
-    [-48, -240],
-    [182, -152],
-    [302, 21],
-    [125, 185],
-    [-23, 53],
-    [-105, 223],
+    [-178, 215], // start: path and road crossing
+    [-360, 56], // green cross
+    [-303, -136], // boulder
+    [19, -222], // hollow
+    [165, -9], // stream bend
+    [302, 21], // path junction
+    [22, 246], // cliff
+    [-5, 90], // boulder
+    [-105, 223], // finish
   ].map(([x, y], i) => ({
     x: x + W / 2,
     y: y + H / 2,
