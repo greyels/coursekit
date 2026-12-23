@@ -11,7 +11,7 @@ export const demoCourse = {
     [-336, 40], // boulder
     [-304, -200], // hollow
     [-39, -326], // cliff
-    [165, -9], // stream bend
+    [206, -32], // stream bend
     [302, 21], // path junction
     [61, 198], // boulder
     [-12, 4], // green cross
@@ -21,6 +21,8 @@ export const demoCourse = {
     y: y + H / 2,
     ...(!i ? { type: 'start' } : i === 8 ? { type: 'finish' } : { type: 'control', code: 30 + i }),
   })),
+  // The automatic symbols name the stream, but not its bend.
+  appearance: { legend: { entries: { 34: { symbols: { D: 'stream', F: 'bend' } } } } },
 }
 
 // A short hash of the demo. A browser drops its saved demo project when this changes.

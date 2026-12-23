@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { demoMap, demoCourse } from '../src/demo.js'
 import { restored } from '../src/io.js'
+import { legendEntries } from '../src/appearance.js'
 
 const store = {}
 globalThis.localStorage = { getItem: (key) => store[key] ?? null }
@@ -29,4 +30,10 @@ test('saved projects of other maps need no fingerprint', () => {
   store['coursekit:other'] = store['coursekit:demo']
   const other = { key: 'other', features: [], width: 1800, height: 2160, scale: 10000, units: 5 }
   assert.equal(restored(other).courses[0].points.length, 2)
+})
+
+test('the demo describes control 34 as a stream bend', () => {
+  delete store['coursekit:demo']
+  const entry = legendEntries(restored(map).courses[0], map).find((e) => e.code === 34)
+  assert.deepEqual(entry.symbols, { D: 'stream', F: 'bend' })
 })
