@@ -39,7 +39,8 @@ function read(bytes) {
 export function restored(map) {
   try {
     const saved = JSON.parse(localStorage.getItem('coursekit:' + map.key))
-    if (saved) {
+    // A demo saved before the demo map or course changed starts again from the new demo.
+    if (saved && saved.fingerprint === map.fingerprint) {
       const project = readProject(saved, map)
       if (Number.isFinite(saved.scale) && saved.scale > 1) map.scale = saved.scale
       return project

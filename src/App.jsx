@@ -296,7 +296,10 @@ function App() {
   }
   useEffect(() => {
     try {
-      localStorage.setItem('coursekit:' + map.key, JSON.stringify({ ...project, scale: map.scale }))
+      localStorage.setItem(
+        'coursekit:' + map.key,
+        JSON.stringify({ ...project, scale: map.scale, fingerprint: map.fingerprint }),
+      )
       setSaved(true)
     } catch {
       setSaved(false)

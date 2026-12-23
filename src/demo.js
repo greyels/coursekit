@@ -23,6 +23,13 @@ export const demoCourse = {
   })),
 }
 
+// A short hash of the demo. A browser drops its saved demo project when this changes.
+function fingerprint(text) {
+  let hash = 2166136261
+  for (let i = 0; i < text.length; i++) hash = Math.imul(hash ^ text.charCodeAt(i), 16777619)
+  return (hash >>> 0).toString(36)
+}
+
 function randomSequence() {
   let n = 1729
   return () => (n = (Math.imul(1664525, n) + 1013904223) >>> 0) / 4294967296
@@ -606,9 +613,11 @@ export function demoMap() {
     <text x="197" y="302">Skogby</text><text x="-401" y="390">Västergård</text>
     <text x="446" y="12" transform="rotate(-52 446 12)" fill="#197da5" stroke="none" font-size="20">Lillsjön</text>
   </g></svg>`)
+  const svg = art.join('')
   return {
     name: 'Lindås Forest',
     key: 'demo',
+    fingerprint: fingerprint(svg + JSON.stringify(demoCourse)),
     features,
     width: W,
     height: H,
@@ -616,6 +625,6 @@ export function demoMap() {
     top: H,
     scale: 10000,
     units: 5,
-    svg: art.join(''),
+    svg,
   }
 }
