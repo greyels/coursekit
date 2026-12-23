@@ -43,7 +43,7 @@ Choose the current course, **All controls** or all complete courses. A complete 
 
 Click a page name to adjust its area. Moving the print area with the full frame visible only changes the selected page. In a multi-page export, uncheck the shared settings option to change the scale or orientation menu for one page only.
 
-Each page includes a scale bar, length and control codes. The length and codes refer to the full course even when you crop the map. Print the 300 dpi PDF at 100% and check the scale bar. The print scale does not change the source map or the leg distances.
+The map fills each page inside a 7 mm margin, with no header. The legend on the map shows the course name, length and control codes. They refer to the full course even when you crop the map. Print the 300 dpi PDF at 100%. The print scale does not change the source map or the leg distances.
 
 ## Set symbol sizes and edit the legend
 

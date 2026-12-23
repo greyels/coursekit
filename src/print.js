@@ -1,4 +1,4 @@
-import { clamp, controls, legs, total } from './course.js'
+import { clamp } from './course.js'
 import { legendLayout, printMargin, symbolSizes } from './appearance.js'
 import { download } from './io.js'
 
@@ -23,7 +23,8 @@ export function layout(map, course, orientation = 'auto', scale = 0, center = nu
   const choices = candidates
     .map((dir) => {
       const [w, h] = dir === 'portrait' ? [210, 297] : [297, 210]
-      const frame = { x: 7, y: 21, w: w - 14, h: h - 31 }
+      // The map fills the page inside an even margin. The legend names the course.
+      const frame = { x: 7, y: 7, w: w - 14, h: h - 14 }
       if (frame.h <= Math.max(45, padding * 2)) return null
       const factor = map.scale / map.units
       const minimum = Math.max(
@@ -188,7 +189,7 @@ async function decode(svg) {
 }
 
 async function renderPage(map, image, plan, courseLayer) {
-  const { course, w, h, frame: f, units, x, y, denominator } = plan
+  const { w, h, frame: f, units, x, y } = plan
   const canvas = document.createElement('canvas')
   canvas.width = Math.round((w * 300) / 25.4)
   canvas.height = Math.round((h * 300) / 25.4)
@@ -208,41 +209,6 @@ async function renderPage(map, image, plan, courseLayer) {
   ctx.strokeStyle = '#535b62'
   ctx.lineWidth = 0.2
   ctx.strokeRect(f.x, f.y, f.w, f.h)
-  const sites = controls(course)
-  const km = (total(legs(course.points, map)) / 1000).toFixed(2)
-  function text(value, x, y, size, weight = 500, align = 'left', max = w, color = '#20242a') {
-    // Shape glyphs at print resolution to avoid rounding very small font advances.
-    ctx.save()
-    ctx.scale(1 / 12, 1 / 12)
-    ctx.fillStyle = color
-    ctx.font = weight + ' ' + size * 12 + 'px Inter, sans-serif'
-    ctx.textAlign = align
-    ctx.fillText(value, x * 12, y * 12, max * 12)
-    ctx.restore()
-  }
-  text(course.name, 7, 10.8, 5.6, 720, 'left', w - 100)
-  text(map.name + (cropWarning(plan) ? '  /  Detail' : ''), 7, 16.3, 3.2, 500, 'left', w - 100)
-  text(
-    (course.overview ? '' : km + ' km   /   ') + sites.length + ' controls',
-    w - 7,
-    10.8,
-    4,
-    650,
-    'right',
-  )
-  text('1:' + denominator.toLocaleString('en-US'), w - 7, 16.3, 3.5, 600, 'right')
-  const target = denominator * 0.026
-  const base = 10 ** Math.floor(Math.log10(target))
-  const meters = [1, 2, 5, 10].find((n) => n * base >= target) * base
-  const bar = (meters * 1000) / denominator
-  ctx.lineWidth = 0.4
-  ctx.beginPath()
-  ctx.moveTo(w - 48 - bar, 14.4)
-  ctx.lineTo(w - 48 - bar, 16)
-  ctx.lineTo(w - 48, 16)
-  ctx.lineTo(w - 48, 14.4)
-  ctx.stroke()
-  text(meters + ' m', w - 46, 16.4, 2.9)
   const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.97))
   if (!blob || blob.type !== 'image/jpeg') throw Error('Could not render the PDF page.')
   const { width, height } = canvas
