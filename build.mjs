@@ -37,7 +37,12 @@ for (const bundle of [app, worker]) {
     if (name) packages.add(name)
   }
 }
-const notices = [await readFile('SYMBOLS-LICENSE.txt', 'utf8')]
+// AGPL: tell users where the source code is.
+const source = 'https://github.com/greyels/coursekit'
+const notices = [
+  `Coursekit is licensed under AGPL-3.0-or-later. Source code: ${source}`,
+  await readFile('SYMBOLS-LICENSE.txt', 'utf8'),
+]
 for (const name of [...packages].sort()) {
   const folder = 'node_modules/' + name
   const files = (await readdir(folder)).filter((f) =>
@@ -55,6 +60,7 @@ const style = await readFile('src/style.css', 'utf8')
 const html = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="source" href="${source}">
 <title>Coursekit | Orienteering planner</title>
 <style>@font-face{font-family:Inter;font-weight:100 900;src:url(data:font/woff2;base64,${font.toString('base64')})}
 ${style}</style></head>
