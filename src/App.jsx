@@ -202,9 +202,8 @@ function App() {
     select(to)
     close()
   }
-  function add(pos) {
+  function add(pos, at = after, type = pos.code ? 'control' : tool) {
     if (isAll) return
-    const type = pos.code ? 'control' : tool
     if (points.length >= 1000 && (type === 'control' || !points.some((p) => p.type === type))) {
       setError('The course has reached 1,000 points.')
       return
@@ -212,27 +211,26 @@ function App() {
     if (
       type === 'control' &&
       pos.code &&
-      points[after ?? points.length - 1 - Number(points.at(-1)?.type === 'finish')]?.code ===
-        pos.code
+      points[at ?? points.length - 1 - Number(points.at(-1)?.type === 'finish')]?.code === pos.code
     )
       return setError('This control already comes immediately before that position.')
     let next
     try {
-      next = place(points, type, pos, after, pool)
+      next = place(points, type, pos, at, pool)
     } catch (e) {
       return setError(e.message)
     }
     setError('')
     update(next)
     if (type === 'start') choose(count ? 'select' : 'control')
-    if (type === 'finish' || after != null) choose('select')
+    if (type === 'finish' || at != null) choose('select')
     const i =
       type === 'start'
         ? 0
         : type === 'finish'
           ? next.length - 1
           : Math.min(
-              after == null ? next.length : after + 1,
+              at == null ? next.length : at + 1,
               next.length - 1 - Number(next.at(-1)?.type === 'finish'),
             )
     select(i)

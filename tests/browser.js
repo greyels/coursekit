@@ -29,6 +29,37 @@ try {
   await page.goto(new URL('../dist/index.html', import.meta.url).href)
   await page.waitForSelector('.surface img')
   await count(9)
+  // Point at a leg to add a control between its two ends, with a click or a drag.
+  const spot = async (i) => {
+    const b = await page.locator(`[data-point="${i}"] circle`).first().boundingBox()
+    return { x: b.x + b.width / 2, y: b.y + b.height / 2 }
+  }
+  const near = (a, b) => Math.hypot(a.x - b.x, a.y - b.y) < 3
+  const [legStart, legEnd] = [await spot(1), await spot(2)]
+  const middle = { x: (legStart.x + legEnd.x) / 2, y: (legStart.y + legEnd.y) / 2 }
+  const plus = page.locator('.insertPoint')
+  await page.mouse.move(middle.x + 40, middle.y)
+  assert.equal(await plus.count(), 0)
+  await page.mouse.move(middle.x + 4, middle.y)
+  assert.equal(await plus.count(), 1)
+  await page.mouse.move(legStart.x, legStart.y)
+  assert.equal(await plus.count(), 0)
+  await page.mouse.click(middle.x + 4, middle.y)
+  await count(10)
+  assert.ok(near(await spot(2), middle))
+  assert.ok(near(await spot(1), legStart) && near(await spot(3), legEnd))
+  await click('Undo')
+  await count(9)
+  await page.mouse.move(middle.x, middle.y)
+  await page.mouse.down()
+  await page.mouse.move(middle.x + 60, middle.y + 20, { steps: 5 })
+  await count(10)
+  await page.mouse.up()
+  await count(10)
+  assert.ok(near(await spot(2), { x: middle.x + 60, y: middle.y + 20 }))
+  assert.ok(near(await spot(1), legStart) && near(await spot(3), legEnd))
+  await click('Undo')
+  await count(9)
   await click('Add control')
   // A new control at the demo trail intersection has an editable suggestion.
   const image = await surface.locator('img').boundingBox()

@@ -13,7 +13,7 @@ import {
   X,
   Scan,
 } from 'lucide-react'
-import { clamp, distance, meterFactor } from './course.js'
+import { clamp, distance, meterFactor, nearestLeg, place } from './course.js'
 import { symbolSizes, legendLayout } from './appearance.js'
 import { LegendDialog, LegendGraphic } from './Legend.jsx'
 import { printPlan, localCourse } from './print.js'
@@ -191,7 +191,21 @@ export function Overlay({
     <g fill="none" stroke={purple} strokeWidth={r * 0.17} strokeLinejoin="round">
       {lines}
       {markers}
-      {preview && <circle cx={preview.x} cy={preview.y} r={r} strokeDasharray="4 3" opacity=".8" />}
+      {preview && (
+        <g
+          className={preview.after == null ? undefined : 'insertPoint'}
+          transform={`translate(${preview.x} ${preview.y})`}
+          pointerEvents="none"
+        >
+          <circle
+            r={r}
+            strokeDasharray="4 3"
+            fill={preview.after == null ? 'none' : '#ffffffd9'}
+            opacity={preview.after == null ? '.8' : undefined}
+          />
+          {preview.after != null && <path d={`M${-r / 2} 0H${r / 2}M0 ${-r / 2}V${r / 2}`} />}
+        </g>
+      )}
     </g>
   )
 }
@@ -383,6 +397,12 @@ export function MapView({
   const screenUnit =
     clamp(3 * map.units * v.s, map.key === 'demo' ? (w < 500 ? 12 : 16) : 9, 36) / 3
   const placing = !['select', 'pan'].includes(tool)
+  // With a mouse or pen, a point on a leg can take a new control.
+  function legAt(e, p) {
+    if (tool !== 'select' || course.overview || e.pointerType === 'touch') return null
+    if (e.target.closest('[data-point]')) return null
+    return nearestLeg(points.map(screen), p, 8, screenUnit * symbols.radius * 1.25 + 4)
+  }
   function zoom(factor, center = { x: w / 2, y: h / 2 }) {
     const s = clamp(v.s * factor, fit * 0.5, fit * 128)
     const p = position(center)
@@ -459,15 +479,18 @@ export function MapView({
       : points[activeHit]?.type === 'control'
         ? points[activeHit]
         : null
-    drag.current = { p, i, v, reuse, pan: tool === 'pan' || e.button === 1 }
+    const leg = e.button === 0 ? legAt(e, p) : null
+    drag.current = { p, i, v, reuse, leg, pan: tool === 'pan' || e.button === 1 }
     if (i >= 0) select(i)
+    else if (leg) select(null)
     setPreview(null)
   }
   function motion(e) {
     const d = drag.current,
       p = local(e)
     if (!d) {
-      setPreview(placing && e.pointerType === 'mouse' && inside(position(p)) ? p : null)
+      if (placing) setPreview(e.pointerType === 'mouse' && inside(position(p)) ? p : null)
+      else setPreview(legAt(e, p))
       return
     }
     if (!touches.current.has(e.pointerId)) return
@@ -484,7 +507,12 @@ export function MapView({
     d.moved = true
     const dx = (p.x - d.p.x) / d.v.s,
       dy = (p.y - d.p.y) / d.v.s
-    if (d.i >= 0 && (!course.overview || points[d.i].type === 'control')) {
+    if (d.leg) {
+      const at = position(p)
+      d.insert = { x: clamp(at.x, 0, map.width), y: clamp(at.y, 0, map.height) }
+      const pool = new Map(available.map((q) => [q.code, q]))
+      setDraft(place(points, 'control', d.insert, d.leg.after, pool))
+    } else if (d.i >= 0 && (!course.overview || points[d.i].type === 'control')) {
       const next = points.slice(),
         old = next[d.i]
       next[d.i] = {
@@ -504,6 +532,7 @@ export function MapView({
     setDraft(null)
     if ('pinch' in d || e.type === 'pointercancel') return
     if (d.next) move(d.next)
+    else if (d.leg) add(d.insert ?? position(d.leg), d.leg.after, 'control')
     else if (!d.moved && !d.pan) {
       if (d.i >= 0) edit(d.i)
       else if (d.reuse) add(d.reuse)
@@ -515,7 +544,7 @@ export function MapView({
     <section className="map" aria-label="Course map">
       <div
         ref={wrap}
-        className={'surface ' + tool}
+        className={'surface ' + tool + (preview?.after == null ? '' : ' onLeg')}
         onPointerDown={down}
         onPointerMove={motion}
         onPointerLeave={() => setPreview(null)}
