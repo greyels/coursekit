@@ -11,7 +11,7 @@ export const demoCourse = {
     [-336, 40], // boulder
     [-304, -200], // hollow
     [-39, -326], // cliff
-    [165, -9], // stream bend
+    [206, -32], // stream bend
     [302, 21], // path junction
     [61, 198], // boulder
     [-12, 4], // green cross
@@ -21,6 +21,15 @@ export const demoCourse = {
     y: y + H / 2,
     ...(!i ? { type: 'start' } : i === 8 ? { type: 'finish' } : { type: 'control', code: 30 + i }),
   })),
+  // The automatic symbols name the stream, but not its bend.
+  appearance: { legend: { entries: { 34: { symbols: { D: 'stream', F: 'bend' } } } } },
+}
+
+// A short hash of the demo. A browser drops its saved demo project when this changes.
+function fingerprint(text) {
+  let hash = 2166136261
+  for (let i = 0; i < text.length; i++) hash = Math.imul(hash ^ text.charCodeAt(i), 16777619)
+  return (hash >>> 0).toString(36)
 }
 
 function randomSequence() {
@@ -587,12 +596,13 @@ export function demoMap() {
   }
   for (const [x, y, angle] of houses) {
     art.push(`<g transform="translate(${x} ${y}) rotate(${angle}) scale(.44)">`)
-    path('M-45 -31h80v84h-89z', '#ffdf85', '#a18b4e', 1)
+    // As on real maps: black buildings in an olive green private area.
+    path('M-45 -31h80v84h-89z', '#a9ad4a')
     path(
       x % 2
         ? 'M-32 -19h24v13h-24zM4 -23h9v16h-9zM-14 8h26v12h-26zM-36 19h11v18h-11z'
         : 'M-36 -23h38v20h-38zM-16 8h16v27h-16zM5 33h12v10h-12z',
-      '#45463f',
+      '#1c1c1a',
     )
     art.push('</g>')
   }
@@ -606,9 +616,11 @@ export function demoMap() {
     <text x="197" y="302">Skogby</text><text x="-401" y="390">Västergård</text>
     <text x="446" y="12" transform="rotate(-52 446 12)" fill="#197da5" stroke="none" font-size="20">Lillsjön</text>
   </g></svg>`)
+  const svg = art.join('')
   return {
     name: 'Lindås Forest',
     key: 'demo',
+    fingerprint: fingerprint(svg + JSON.stringify(demoCourse)),
     features,
     width: W,
     height: H,
@@ -616,6 +628,6 @@ export function demoMap() {
     top: H,
     scale: 10000,
     units: 5,
-    svg: art.join(''),
+    svg,
   }
 }
