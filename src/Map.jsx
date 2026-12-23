@@ -333,7 +333,12 @@ export function MapView({
   const { w, h } = size
   const fit = Math.min(w / map.width, h / map.height)
   const initial = map.key === 'demo' ? Math.max(fit, Math.min(w / 970, h / 780)) : fit * 0.97
-  const v = view || { x: map.width / 2, y: map.height / 2, s: initial }
+  // The demo course lies a little north of the map center. Keep it below the toolbar.
+  const v = view || {
+    x: map.width / 2,
+    y: map.height / 2 - (map.key === 'demo' ? 40 : 0),
+    s: initial,
+  }
   useLayoutEffect(() => {
     viewRef.current = { ...v, width: w / v.s, height: h / v.s }
   }, [v, w, h])
