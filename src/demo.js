@@ -594,12 +594,13 @@ export function demoMap() {
   }
   for (const [x, y, angle] of houses) {
     art.push(`<g transform="translate(${x} ${y}) rotate(${angle}) scale(.44)">`)
-    path('M-45 -31h80v84h-89z', '#ffdf85', '#a18b4e', 1)
+    // As on real maps: black buildings in an olive green private area.
+    path('M-45 -31h80v84h-89z', '#a9ad4a')
     path(
       x % 2
         ? 'M-32 -19h24v13h-24zM4 -23h9v16h-9zM-14 8h26v12h-26zM-36 19h11v18h-11z'
         : 'M-36 -23h38v20h-38zM-16 8h16v27h-16zM5 33h12v10h-12z',
-      '#45463f',
+      '#1c1c1a',
     )
     art.push('</g>')
   }
