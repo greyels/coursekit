@@ -1,5 +1,6 @@
 import { validAppearance } from './appearance.js'
 import { controls, validCourse } from './course.js'
+import { pruneLines, renameLines } from './lines.js'
 
 export const singleCourse = (course) => ({ courses: [course], active: 0 })
 export const complete = (c) =>
@@ -93,6 +94,10 @@ export function replaceCourse(project, course) {
     }
     course = { ...course, appearance: { ...course.appearance, legend: { ...legend, entries } } }
   }
+  if (previous.points !== course.points && course.appearance?.lines) {
+    const lines = pruneLines(course.appearance.lines, course.points)
+    course = { ...course, appearance: { ...course.appearance, lines } }
+  }
   courses[project.active] = course
   return { ...project, courses }
 }
@@ -142,10 +147,12 @@ export function removeVisit(project, index) {
 export function changeSite(project, code, replacement) {
   function renameCode(appearance) {
     if (!replacement.code || replacement.code === code) return appearance
-    return editCode(appearance, code, (edits) => {
+    const next = editCode(appearance, code, (edits) => {
       edits[replacement.code] = edits[code]
       delete edits[code]
     })
+    if (!next?.lines) return next
+    return { ...next, lines: renameLines(next.lines, code, replacement.code) }
   }
   const overviewAppearance = renameCode(project.overviewAppearance)
   return {

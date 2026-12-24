@@ -92,6 +92,9 @@ function Logo() {
   )
 }
 
+// Project states that were made by the cut tool. Its undo button takes back only these.
+const cuts = new WeakSet()
+
 function App() {
   const [map, setMap] = useState(demo)
   const [history, setHistory] = useState({ past: [], now: defaultProject, future: [] })
@@ -181,12 +184,21 @@ function App() {
         : replaceCourse(project, { ...course, appearance }),
     )
   }
+  function commitCut(next) {
+    cuts.add(next)
+    commit(next)
+  }
   function changeGaps(i, gaps) {
     const p = points[i]
     const next = gaps.length ? gaps : undefined
     // All visits to a control on all courses show the same gaps.
-    if (p.type === 'control') commit(changeSite(project, p.code, { gaps: next }))
-    else update(points.map((q) => (q === p ? { ...q, gaps: next } : q)))
+    if (p.type === 'control') return commitCut(changeSite(project, p.code, { gaps: next }))
+    const changed = points.map((q) => (q === p ? { ...q, gaps: next } : q))
+    commitCut(replaceCourse(project, { ...course, points: changed }))
+  }
+  function changeLines(lines) {
+    const appearance = { ...course.appearance, lines }
+    commitCut(replaceCourse(project, { ...course, appearance }))
   }
   function cut() {
     close()
@@ -200,15 +212,20 @@ function App() {
     changeAppearance({ ...course.appearance, numbers })
     close()
   }
+  // The cut tool stays open, so that several cuts can be undone one after the other.
+  function afterStep(state) {
+    if (tool !== 'cut' || state.active !== active || !!state.showAll !== isAll) choose('select')
+    else if (!cuts.has(project) && !cuts.has(state)) select(null)
+  }
   function undo() {
     if (!past.length) return
     setHistory({ past: past.slice(0, -1), now: past.at(-1), future: [project, ...future] })
-    choose('select')
+    afterStep(past.at(-1))
   }
   function redo() {
     if (!future.length) return
     setHistory({ past: [...past, project], now: future[0], future: future.slice(1) })
-    choose('select')
+    afterStep(future[0])
   }
   function edit(i) {
     select(i)
@@ -333,10 +350,6 @@ function App() {
   useEffect(() => {
     if (modal) dialog.current?.showModal()
   }, [modal])
-  // The cut tool works on the selected symbol only.
-  useEffect(() => {
-    if (tool === 'cut' && !point) changeTool('select')
-  }, [tool, point])
   useEffect(() => {
     function key(e) {
       if (modal || busy || e.target.closest?.('.legendDialog')) return
@@ -353,7 +366,7 @@ function App() {
         e.preventDefault()
         output('project')
       }
-      if (e.key === 'Delete' && point) remove(selected)
+      if (e.key === 'Delete' && point && tool !== 'cut') remove(selected)
     }
     function dismiss(e) {
       if (!e.target.closest('.menuWrap')) setMenu('')
@@ -763,6 +776,8 @@ function App() {
           onArea={() => show('pdf')}
           onAppearance={changeAppearance}
           onGaps={changeGaps}
+          onLines={changeLines}
+          undoCut={cuts.has(project) && past.length ? undo : null}
           onScale={() => show('map')}
         />
       </div>
@@ -818,10 +833,10 @@ function App() {
                     <MousePointer2 />
                     Edit and navigate
                   </p>
-                  Drag a symbol to move it. Drag a control number to move only the number. Click a
-                  symbol and choose Cut circle to show a map detail under it. Click a symbol to edit
-                  or delete it. Drag the handles to change the order. Scroll or pinch to zoom. Drag
-                  the background to pan.
+                  Drag a symbol to move it. Drag a control number to move only the number. Choose
+                  Cut (scissors) and drag along a line or circle to show a map detail under it.
+                  Click a symbol to edit or delete it. Drag the handles to change the order. Scroll
+                  or pinch to zoom. Drag the background to pan.
                   <p>
                     <Crop />
                     Choose the print area
@@ -986,6 +1001,15 @@ function App() {
                       close()
                     })}
                     {action(Scissors, point.type === 'start' ? 'Cut triangle' : 'Cut circle', cut)}
+                    {point.gaps?.length > 0 &&
+                      action(
+                        RotateCcw,
+                        point.type === 'start' ? 'Reset triangle' : 'Reset circle',
+                        () => {
+                          changeGaps(selected, [])
+                          close()
+                        },
+                      )}
                     {point.type === 'control' &&
                       course.appearance?.numbers?.[point.code] &&
                       action(RotateCcw, 'Reset number position', () => resetNumber(point.code))}

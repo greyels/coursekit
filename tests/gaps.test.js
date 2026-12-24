@@ -6,7 +6,6 @@ import {
   edgePoint,
   moveEdge,
   outline,
-  removeGap,
   triangle,
   turnBetween,
   validGaps,
@@ -39,7 +38,7 @@ test('joins gaps that touch and always keeps a part of the symbol', () => {
       assert.ok(validGaps(addGap(two, start, size)), start + ' ' + size)
 })
 
-test('moves one end of a gap and deletes a gap', () => {
+test('moves one end of a gap', () => {
   const gaps = [
     { from: 80, to: 120 },
     { from: 340, to: 20 },
@@ -49,9 +48,6 @@ test('moves one end of a gap and deletes a gap', () => {
   assert.deepEqual(moveEdge(gaps, 1, 'to', -30)[1], { from: 340, to: 350 })
   // An end cannot pass the other end.
   assert.deepEqual(moveEdge(gaps, 0, 'to', -200)[0], { from: 80, to: 83 })
-  assert.deepEqual(removeGap(gaps, 0), [gaps[0]])
-  assert.deepEqual(removeGap(gaps, 100), [gaps[1]])
-  assert.deepEqual(removeGap(gaps, 200), gaps)
   assert.equal(turnBetween(350, 10), 20)
   assert.equal(turnBetween(10, 350), -20)
 })

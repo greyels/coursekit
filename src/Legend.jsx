@@ -739,6 +739,18 @@ export default function AppearanceSettings({ course, map, change }) {
         >
           Reset sizes
         </button>
+        {!course.overview && (
+          <label className="checkRow">
+            <input
+              type="checkbox"
+              checked={appearance.autoCut !== false}
+              onChange={(event) =>
+                change({ ...appearance, autoCut: event.target.checked ? undefined : false })
+              }
+            />
+            Cut one line where two lines cross
+          </label>
+        )}
       </details>
       <details className="printDetails">
         <summary>Edit legend</summary>
