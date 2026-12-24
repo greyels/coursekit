@@ -46,7 +46,6 @@ import {
   replaceCourse,
   complete,
   changeSite,
-  sameSite,
   singleCourse,
 } from './project.js'
 import PdfOptions from './PdfOptions.jsx'
@@ -92,6 +91,9 @@ function Logo() {
     </div>
   )
 }
+
+// Project states that were made by the cut tool. Its undo button takes back only these.
+const cuts = new WeakSet()
 
 function App() {
   const [map, setMap] = useState(demo)
@@ -182,12 +184,21 @@ function App() {
         : replaceCourse(project, { ...course, appearance }),
     )
   }
+  function commitCut(next) {
+    cuts.add(next)
+    commit(next)
+  }
   function changeGaps(i, gaps) {
     const p = points[i]
     const next = gaps.length ? gaps : undefined
     // All visits to a control on all courses show the same gaps.
-    if (p.type === 'control') commit(changeSite(project, p.code, { gaps: next }))
-    else update(points.map((q) => (q === p ? { ...q, gaps: next } : q)))
+    if (p.type === 'control') return commitCut(changeSite(project, p.code, { gaps: next }))
+    const changed = points.map((q) => (q === p ? { ...q, gaps: next } : q))
+    commitCut(replaceCourse(project, { ...course, points: changed }))
+  }
+  function changeLines(lines) {
+    const appearance = { ...course.appearance, lines }
+    commitCut(replaceCourse(project, { ...course, appearance }))
   }
   function cut() {
     close()
@@ -201,19 +212,11 @@ function App() {
     changeAppearance({ ...course.appearance, numbers })
     close()
   }
-  // The selected symbol in another state of the project, if it is still at the same place.
-  function samePoint(state) {
-    if (!state || !point || state.active !== active || !!state.showAll !== isAll) return null
-    const other = (isAll ? allControls(state) : state.courses[active]).points[selected]
-    const same = other?.type === point.type && other.code === point.code && sameSite(other, point)
-    return same ? other : null
-  }
   // The cut tool stays open, so that several cuts can be undone one after the other.
   function afterStep(state) {
-    if (tool !== 'cut' || !samePoint(state)) choose('select')
+    if (tool !== 'cut' || state.active !== active || !!state.showAll !== isAll) choose('select')
+    else if (!cuts.has(project) && !cuts.has(state)) select(null)
   }
-  const beforeCut = tool === 'cut' ? samePoint(past.at(-1)) : null
-  const canUndoCut = !!beforeCut && beforeCut.gaps !== point.gaps
   function undo() {
     if (!past.length) return
     setHistory({ past: past.slice(0, -1), now: past.at(-1), future: [project, ...future] })
@@ -347,10 +350,6 @@ function App() {
   useEffect(() => {
     if (modal) dialog.current?.showModal()
   }, [modal])
-  // The cut tool works on the selected symbol only.
-  useEffect(() => {
-    if (tool === 'cut' && !point) changeTool('select')
-  }, [tool, point])
   useEffect(() => {
     function key(e) {
       if (modal || busy || e.target.closest?.('.legendDialog')) return
@@ -367,7 +366,7 @@ function App() {
         e.preventDefault()
         output('project')
       }
-      if (e.key === 'Delete' && point) remove(selected)
+      if (e.key === 'Delete' && point && tool !== 'cut') remove(selected)
     }
     function dismiss(e) {
       if (!e.target.closest('.menuWrap')) setMenu('')
@@ -777,7 +776,8 @@ function App() {
           onArea={() => show('pdf')}
           onAppearance={changeAppearance}
           onGaps={changeGaps}
-          undoCut={canUndoCut ? undo : null}
+          onLines={changeLines}
+          undoCut={cuts.has(project) && past.length ? undo : null}
           onScale={() => show('map')}
         />
       </div>
@@ -833,10 +833,10 @@ function App() {
                     <MousePointer2 />
                     Edit and navigate
                   </p>
-                  Drag a symbol to move it. Drag a control number to move only the number. Click a
-                  symbol and choose Cut circle to show a map detail under it. Click a symbol to edit
-                  or delete it. Drag the handles to change the order. Scroll or pinch to zoom. Drag
-                  the background to pan.
+                  Drag a symbol to move it. Drag a control number to move only the number. Choose
+                  Cut (scissors) and drag along a line or circle to show a map detail under it.
+                  Click a symbol to edit or delete it. Drag the handles to change the order. Scroll
+                  or pinch to zoom. Drag the background to pan.
                   <p>
                     <Crop />
                     Choose the print area

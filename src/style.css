@@ -1492,7 +1492,7 @@ form select {
 .cutTool [data-cut] {
   cursor: crosshair;
 }
-.cutTool [data-cut]:not([data-cut='ring']) {
+.cutTool [data-cut]:not([data-cut='add']) {
   cursor: pointer;
 }
 @media (max-width: 560px) {

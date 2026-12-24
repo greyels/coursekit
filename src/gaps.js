@@ -27,7 +27,6 @@ function runs(cut, value) {
 
 const count = (cut) => cut.filter(Boolean).length
 export const sweep = ({ from, to }) => wrap(to - from) || 360
-export const contains = ({ from, to }, angle) => wrap(angle - from) < wrap(to - from)
 
 export function validGaps(gaps) {
   if (gaps == null) return true
@@ -58,8 +57,6 @@ export function moveEdge(gaps, index, edge, by) {
   const size = Math.max(smallestGap, sweep(gap) + (edge === 'to' ? by : -by))
   return edge === 'to' ? addGap(others, gap.from, size) : addGap(others, gap.to, -size)
 }
-
-export const removeGap = (gaps, angle) => gaps.filter((gap) => !contains(gap, angle))
 
 export function direction(angle) {
   const a = (angle * Math.PI) / 180

@@ -461,7 +461,8 @@ try {
   await page.goto('about:blank')
   await page.close()
   assert.deepEqual(errors, [])
-  if (!process.env.TEST_MAP) await Promise.all([checkOverprint(), checkNumbers(), checkGaps()])
+  if (!process.env.TEST_MAP)
+    await Promise.all([checkOverprint(), checkNumbers(), checkGaps(), checkLines()])
   console.log('Browser checks passed.', {
     xml: xml.length,
     png: png.length,
@@ -788,7 +789,11 @@ async function checkGaps() {
     (await page.evaluate(() => JSON.parse(localStorage.getItem('coursekit:demo')))).courses.map(
       (course) => course.points[i]?.gaps,
     )
-  const ring = page.locator('.cutTool [data-cut="ring"] > *')
+  let ring
+  const useRing = (i) => {
+    ring = page.locator(`.cutTool [data-cut-point="${i}"] [data-cut="add"] > *`)
+    return ring.waitFor()
+  }
   // A place on the symbol, in degrees clockwise from north.
   const on = async (angle, reach = 1) => {
     const t = await ring.evaluate((node) => {
@@ -823,7 +828,7 @@ async function checkGaps() {
 
   await page.locator('.surface [data-point="4"] circle').last().click()
   await click('Cut circle')
-  await ring.waitFor()
+  await useRing(4)
   await drag([80, 100, 120])
   close((await saved(4))[0], [{ from: 80, to: 120 }])
   assert.deepEqual((await saved(4))[0], (await saved(4))[1], 'both courses show the gap')
@@ -839,7 +844,7 @@ async function checkGaps() {
   )
   if (process.env.SAVE_IMAGES)
     await page.locator('.map').screenshot({ path: process.env.SAVE_IMAGES + '/gaps.png' })
-  // Drag one end, then delete a gap with a click.
+  // Drag one end, then delete the other gap with its x. A click on the circle changes nothing.
   await drag([120, 140, 160])
   close((await saved(4))[1], [
     { from: 80, to: 160 },
@@ -847,6 +852,10 @@ async function checkGaps() {
   ])
   const inside = await on(0)
   await page.mouse.click(inside.x, inside.y)
+  assert.equal((await saved(4))[1].length, 2)
+  const cross = (gap) =>
+    page.locator(`.cutTool [data-cut-point="4"] [data-cut="delete"][data-gap="${gap}"]`)
+  await cross(1).click()
   close((await saved(4))[1], [{ from: 80, to: 160 }])
   // Undo and redo keep the tool open. The button in the bar undoes only cuts.
   const undoCut = page.getByRole('button', { name: 'Undo cut', exact: true })
@@ -861,7 +870,7 @@ async function checkGaps() {
   for (let i = 0; i < 3; i++) await click('Redo')
   assert.equal((await saved(4))[1].length, 2)
   // The x beside a gap deletes this gap only.
-  await page.locator('.cutTool [data-cut="delete:1"]').click()
+  await cross(1).click()
   close((await saved(4))[1], [{ from: 80, to: 160 }])
   // The same with a finger.
   const session = await context.newCDPSession(page)
@@ -899,7 +908,7 @@ async function checkGaps() {
   // Finish and start. The triangle has no radius, so use pixels from its center.
   await page.locator('.surface [data-point="8"] circle').last().click()
   await click('Cut circle')
-  await ring.waitFor()
+  await useRing(8)
   await drag([10, 40, 70])
   close((await saved(8))[1], [{ from: 10, to: 70 }])
   assert.equal(await page.locator('.surface [data-point="8"] path').count(), 2)
@@ -908,7 +917,7 @@ async function checkGaps() {
   await click('Done')
   await page.locator('.surface [data-point="0"] circle').last().click()
   await click('Cut triangle')
-  await ring.waitFor()
+  await useRing(0)
   const corner = await ring.evaluate((node) => {
     const m = node.getScreenCTM()
     return [...node.points].map((p) => ({ x: m.e + p.x, y: m.f + p.y }))
@@ -948,5 +957,125 @@ async function checkGaps() {
   await page.mouse.up()
   await click('Move on all courses')
   assert.ok((await saved(4)).every((gaps) => !gaps?.length))
+  await context.close()
+}
+
+// Cut course lines by hand, and check the automatic cut where two lines cross.
+async function checkLines() {
+  const context = await browser.newContext({ viewport: { width: 1366, height: 768 } })
+  const page = await context.newPage()
+  page.setDefaultTimeout(10000)
+  const click = (name) => page.getByRole('button', { name, exact: true }).click()
+  const course = async () =>
+    (await page.evaluate(() => JSON.parse(localStorage.getItem('coursekit:demo')))).courses[0]
+  const lines = async () => (await course()).appearance?.lines ?? {}
+  const drawn = () => page.locator('.surface [data-pass="multiply"] > line').count()
+  const middle = async (i) => {
+    const b = await page.locator(`.surface [data-point="${i}"] circle`).last().boundingBox()
+    return { x: b.x + b.width / 2, y: b.y + b.height / 2 }
+  }
+  // A place on the line that ends at point i.
+  const along = async (i, t) => {
+    const [a, b] = [await middle(i - 1), await middle(i)]
+    return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t }
+  }
+  const drag = async (from, to) => {
+    await page.mouse.move(from.x, from.y)
+    await page.mouse.down()
+    await page.mouse.move(to.x, to.y, { steps: 5 })
+    await page.mouse.up()
+  }
+  const close = (gaps, expected) => {
+    const flat = (gaps ?? []).flatMap(({ from, to }) => [from, to])
+    assert.equal(flat.length, expected.length, JSON.stringify(gaps))
+    flat.forEach((n, i) => assert.ok(Math.abs(n - expected[i]) < 0.01, JSON.stringify(gaps)))
+  }
+  await page.goto(new URL('../dist/index.html', import.meta.url).href)
+  await page.waitForSelector('.surface img')
+  const { points } = await course()
+  const key = (i) => [points[i - 1], points[i]].map((p) => p.code ?? p.type).join('-')
+  const legs = points.length - 1
+  assert.equal(await drawn(), legs)
+
+  await click('Cut')
+  await drag(await along(2, 0.4), await along(2, 0.6))
+  close((await lines())[key(2)], [0.4, 0.6])
+  assert.equal(await drawn(), legs + 1)
+  assert.equal((await course()).points.length, points.length, 'no control is added')
+  // Backwards on the same line, then change one end.
+  await drag(await along(2, 0.8), await along(2, 0.7))
+  close((await lines())[key(2)], [0.4, 0.6, 0.7, 0.8])
+  await drag(await along(2, 0.4), await along(2, 0.3))
+  close((await lines())[key(2)], [0.3, 0.6, 0.7, 0.8])
+  if (process.env.SAVE_IMAGES)
+    await page.locator('.map').screenshot({ path: process.env.SAVE_IMAGES + '/lines.png' })
+  await page.locator('.cutTool [data-cut-leg="2"] [data-cut="delete"][data-gap="1"]').click()
+  close((await lines())[key(2)], [0.3, 0.6])
+  await click('Undo cut')
+  close((await lines())[key(2)], [0.3, 0.6, 0.7, 0.8])
+  await click('Reset line')
+  assert.deepEqual(await lines(), {})
+  await click('Undo cut')
+  await drag(await along(5, 0.3), await along(5, 0.5))
+  await click('Done')
+  await page.reload()
+  await page.waitForSelector('.surface img')
+  assert.equal(await drawn(), legs + 3)
+
+  // Exports and preview have the same pieces.
+  const wait = page.waitForEvent('download')
+  await click('Export')
+  await click('Vector map (.svg)')
+  const svg = (await readFile(await (await wait).path())).toString()
+  const pieces = await page.evaluate(
+    (text) =>
+      new DOMParser()
+        .parseFromString(text, 'image/svg+xml')
+        .querySelectorAll('[data-pass="multiply"] > line').length,
+    svg,
+  )
+  assert.equal(pieces, legs + 3)
+  await click('Print area')
+  const printed = page.locator('.printWindow [data-pass="multiply"] > line')
+  assert.equal(await printed.count(), legs + 3)
+  await page.keyboard.press('Escape')
+
+  // A new control in a cut leg removes only the gaps of this leg.
+  const at = await along(2, 0.65)
+  await page.mouse.click(at.x, at.y)
+  assert.equal((await course()).points.length, points.length + 1)
+  assert.deepEqual(Object.keys(await lines()), [key(5)])
+  await click('Undo')
+  assert.equal(Object.keys(await lines()).length, 2)
+
+  // Move control 6 above the first leg, so that two lines cross. One line gets a gap.
+  await page.evaluate(() => {
+    const name = 'coursekit:demo'
+    const saved = JSON.parse(localStorage.getItem(name))
+    const { points } = saved.courses[0]
+    const [a, b, c, d] = points
+    const x = (a.x + b.x) / 2,
+      y = (a.y + b.y) / 2
+    Object.assign(c, { x: x + 120, y: y - 120 })
+    Object.assign(d, { x: x - 120, y: y + 120 })
+    saved.courses[0].appearance = {}
+    localStorage.setItem(name, JSON.stringify(saved))
+  })
+  await page.reload()
+  await page.waitForSelector('.surface img')
+  const automatic = (await drawn()) - legs
+  assert.ok(automatic >= 1, 'crossing lines get a gap')
+  if (process.env.SAVE_IMAGES)
+    await page.locator('.map').screenshot({ path: process.env.SAVE_IMAGES + '/crossing.png' })
+  await click('Export')
+  await click('Symbols and legend')
+  const box = page.getByLabel('Cut one line where two lines cross')
+  assert.ok(await box.isChecked())
+  assert.equal(await printed.count(), legs + automatic)
+  await box.uncheck()
+  assert.equal(await printed.count(), legs)
+  await click('Save changes')
+  assert.equal(await drawn(), legs)
+  assert.equal((await course()).appearance.autoCut, false)
   await context.close()
 }

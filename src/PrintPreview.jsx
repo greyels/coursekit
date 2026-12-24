@@ -203,7 +203,7 @@ export default function PrintPreview({ map, plan, change, reset, view, preview, 
             <Overlay
               points={local.points}
               {...symbols}
-              offsets={plan.course.appearance?.numbers}
+              appearance={plan.course.appearance}
               printing
               overview={plan.course.overview}
             />
