@@ -20,6 +20,16 @@ import { printPlan, localCourse } from './print.js'
 import { download } from './io.js'
 
 export const purple = '#ac169f'
+// Simulated overprint. The first three passes turn the map under the ink into black
+// for dark details and white for all other colors. The last pass adds the purple.
+// Purple keeps its color on green, yellow or blue, which a plain multiply would not do.
+// A program without blend modes draws only the last pass visibly: solid purple.
+export const inkPasses = [
+  { blend: 'saturation', ink: '#ffffff', halo: '#ffffff' },
+  { blend: 'color-burn', ink: '#bfbfbf', halo: '#bfbfbf' },
+  { blend: 'color-dodge', ink: '#b6b6b6', halo: '#b6b6b6' },
+  { blend: 'multiply', ink: purple, halo: 'white' },
+]
 export function SymbolIcon({ type, number }) {
   return (
     <span className="symbol">
@@ -47,6 +57,7 @@ export function Overlay({
   preview,
   printing = false,
   overview = false,
+  pass,
 }) {
   const size = (p) => (p.type === 'control' ? r : r * 1.25)
   const lines = overview
@@ -74,7 +85,7 @@ export function Overlay({
     if (!visits.has(p.code)) visits.set(p.code, [])
     visits.get(p.code).push(i)
   })
-  const markers = points.map((p, i) => {
+  const symbols = points.map((p, i) => {
     const prev = points[i - 1],
       next = points[i + 1]
     const angle = (q) => Math.atan2(q.y - p.y, q.x - p.x)
@@ -145,17 +156,14 @@ export function Overlay({
       }
       labels.push({ x: p.x + dx, y: p.y + dy, halfWidth })
     }
+    return { p, i, turn, number, dx, dy, labelSize, labelRadius, indices }
+  })
+  // Only the last pass takes part in pointer events.
+  const marker = (symbol, { ink, halo }, last) => {
+    if (!symbol) return null
+    const { p, i, turn, number, dx, dy, labelSize, labelRadius } = symbol
     return (
-      <g key={i} transform={`translate(${p.x} ${p.y})`} data-point={i}>
-        {(selected === i || indices?.includes(selected)) && (
-          <circle
-            r={size(p) + 5}
-            stroke="#fb692d"
-            strokeWidth="2"
-            strokeDasharray="4 3"
-            fill="#ffffff38"
-          />
-        )}
+      <g key={i} transform={`translate(${p.x} ${p.y})`} data-point={last ? i : undefined}>
         {p.type === 'start' ? (
           <polygon
             points={`${1.25 * r},0 ${-0.625 * r},${-1.08 * r} ${-0.625 * r},${1.08 * r}`}
@@ -173,8 +181,8 @@ export function Overlay({
             fontSize={labelSize}
             fontWeight="bold"
             textAnchor="middle"
-            fill={purple}
-            stroke="white"
+            fill={ink}
+            stroke={halo}
             strokeWidth={labelRadius * 0.22}
             paintOrder="stroke"
             textLength={number.length > 5 ? 4.1 * labelRadius : undefined}
@@ -183,18 +191,45 @@ export function Overlay({
             {number}
           </text>
         )}
-        {!printing && <circle r={size(p) + 4} fill="transparent" stroke="none" />}
+        {last && !printing && <circle r={size(p) + 4} fill="transparent" stroke="none" />}
       </g>
     )
-  })
+  }
+  const highlight = symbols.find((s) => s && (s.i === selected || s.indices?.includes(selected)))
   return (
-    <g fill="none" stroke={purple} strokeWidth={r * 0.17} strokeLinejoin="round">
-      {lines}
-      {markers}
+    <g fill="none" strokeWidth={r * 0.17} strokeLinejoin="round">
+      {highlight && (
+        <circle
+          cx={highlight.p.x}
+          cy={highlight.p.y}
+          r={size(highlight.p) + 5}
+          stroke="#fb692d"
+          strokeWidth="2"
+          strokeDasharray="4 3"
+          fill="#ffffff38"
+          pointerEvents="none"
+        />
+      )}
+      {(pass ? [pass] : inkPasses).map((layer) => {
+        const last = layer.blend === 'multiply'
+        return (
+          <g
+            key={layer.blend}
+            stroke={layer.ink}
+            style={pass ? undefined : { mixBlendMode: layer.blend }}
+            pointerEvents={last ? undefined : 'none'}
+            aria-hidden={last ? undefined : true}
+          >
+            {lines}
+            {symbols.map((symbol) => marker(symbol, layer, last))}
+          </g>
+        )
+      })}
       {preview && (
         <g
           className={preview.after == null ? undefined : 'insertPoint'}
           transform={`translate(${preview.x} ${preview.y})`}
+          stroke={purple}
           pointerEvents="none"
         >
           <circle
@@ -219,8 +254,7 @@ function svgMarkup(element) {
   return svg
 }
 
-export function courseLayer(map, course, legend) {
-  const { radius, numberSize } = symbolSizes(course)
+function courseSvg(map, children) {
   return svgMarkup(
     <svg
       width={map.width}
@@ -228,18 +262,51 @@ export function courseLayer(map, course, legend) {
       viewBox={`0 0 ${map.width} ${map.height}`}
       xmlns="http://www.w3.org/2000/svg"
     >
-      <Overlay
-        points={course.points}
-        radius={map.units * radius}
-        numberSize={map.units * numberSize}
-        printing
-        overview={course.overview}
-      />
-      <g transform={`scale(${map.units})`}>
-        <LegendGraphic legend={legend} />
-      </g>
+      {children}
     </svg>,
   )
+}
+
+function courseInk(map, course, pass) {
+  const { radius, numberSize } = symbolSizes(course)
+  return (
+    <Overlay
+      points={course.points}
+      radius={map.units * radius}
+      numberSize={map.units * numberSize}
+      printing
+      overview={course.overview}
+      pass={pass}
+    />
+  )
+}
+
+const legendInk = (map, legend) => (
+  <g transform={`scale(${map.units})`}>
+    <LegendGraphic legend={legend} />
+  </g>
+)
+
+function courseLayer(map, course, legend) {
+  return courseSvg(
+    map,
+    <>
+      {courseInk(map, course)}
+      {legendInk(map, legend)}
+    </>,
+  )
+}
+
+// An SVG image cannot blend with the canvas below it. A canvas needs one image for
+// each pass, drawn with the blend mode of that pass. The legend stays solid.
+export function canvasLayers(map, course, legend) {
+  return [
+    ...inkPasses.map((pass) => ({
+      blend: pass.blend,
+      svg: courseSvg(map, courseInk(map, course, pass)),
+    })),
+    { blend: 'source-over', svg: courseSvg(map, legendInk(map, legend)) },
+  ]
 }
 
 // The SVG, PNG and PDF use the same source rectangle and symbol size.
@@ -255,7 +322,7 @@ function mapGraphic(map, course) {
       height: map.height,
       units: map.units,
       svg: map.svg,
-      overlay: courseLayer(map, course, legend),
+      drawing: [map, course, legend],
     }
   }
   const plan = printPlan(map, course)
@@ -264,15 +331,15 @@ function mapGraphic(map, course) {
     height = frame.h * units
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${frame.w}" height="${frame.h}" viewBox="${x} ${y} ${width} ${height}" overflow="hidden">${map.svg}</svg>`
   const paper = { width: frame.w, height: frame.h, units: 1 }
-  return { ...paper, svg, overlay: courseLayer(paper, localCourse(plan), plan.legend) }
+  return { ...paper, svg, drawing: [paper, localCourse(plan), plan.legend] }
 }
 
 export function exportVector(map, course) {
-  const { width, height, units, svg, overlay } = mapGraphic(map, course)
+  const { width, height, units, svg, drawing } = mapGraphic(map, course)
   const result = `<svg xmlns="http://www.w3.org/2000/svg" width="${width / units}mm" height="${height / units}mm" viewBox="0 0 ${width} ${height}" overflow="hidden">
     <rect width="100%" height="100%" fill="white"/>
     ${svg}
-    ${overlay}
+    ${courseLayer(...drawing)}
   </svg>`
   download(result, course.name + '.svg', 'image/svg+xml')
 }
@@ -301,7 +368,10 @@ export async function exportImage(map, course) {
     }
   }
   await draw(graphic.svg)
-  await draw(graphic.overlay)
+  for (const { svg, blend } of canvasLayers(...graphic.drawing)) {
+    ctx.globalCompositeOperation = blend
+    await draw(svg)
+  }
   const png = await new Promise((resolve) => canvas.toBlob(resolve))
   if (!png) throw Error('Image export failed.')
   download(png, course.name + '.png', 'image/png')

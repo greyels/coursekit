@@ -188,7 +188,7 @@ async function decode(svg) {
   }
 }
 
-async function renderPage(map, image, plan, courseLayer) {
+async function renderPage(map, image, plan, canvasLayers) {
   const { w, h, frame: f, units, x, y } = plan
   const canvas = document.createElement('canvas')
   canvas.width = Math.round((w * 300) / 25.4)
@@ -203,8 +203,11 @@ async function renderPage(map, image, plan, courseLayer) {
   ctx.clip()
   ctx.drawImage(image, f.x - x / units, f.y - y / units, map.width / units, map.height / units)
   const local = localCourse(plan)
-  const ink = await decode(courseLayer({ width: f.w, height: f.h, units: 1 }, local, plan.legend))
-  ctx.drawImage(ink, f.x, f.y, f.w, f.h)
+  const paper = { width: f.w, height: f.h, units: 1 }
+  for (const { svg, blend } of canvasLayers(paper, local, plan.legend)) {
+    ctx.globalCompositeOperation = blend
+    ctx.drawImage(await decode(svg), f.x, f.y, f.w, f.h)
+  }
   ctx.restore()
   ctx.strokeStyle = '#535b62'
   ctx.lineWidth = 0.2
@@ -216,14 +219,14 @@ async function renderPage(map, image, plan, courseLayer) {
   return { w, h, width, height, jpeg: new Uint8Array(await blob.arrayBuffer()) }
 }
 
-export async function exportPdf(map, plans, courseLayer, progress) {
+export async function exportPdf(map, plans, canvasLayers, progress) {
   if (!plans.length) throw Error('Select at least one course.')
   const image = await decode(map.svg)
   await document.fonts.ready
   const pages = []
   for (const plan of plans) {
     progress('Preparing A4 page ' + (pages.length + 1) + ' of ' + plans.length + '...')
-    pages.push(await renderPage(map, image, plan, courseLayer))
+    pages.push(await renderPage(map, image, plan, canvasLayers))
   }
   const name = plans.length === 1 ? plans[0].course.name : map.name
   download(encodePdf(pages), name + ' - A4.pdf', 'application/pdf')

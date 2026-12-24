@@ -216,7 +216,7 @@ try {
   await page.locator('select[name=code]').selectOption(String(code))
   await click('Add visit')
   assert.equal(await page.locator('.row').count(), 5)
-  await page.getByText('1/3', { exact: true }).waitFor()
+  await page.locator('[data-point]').getByText('1/3', { exact: true }).waitFor()
   await click('Switch course')
   await page
     .locator('.courseList button')
@@ -460,6 +460,7 @@ try {
   await page.goto('about:blank')
   await page.close()
   assert.deepEqual(errors, [])
+  if (!process.env.TEST_MAP) await checkOverprint()
   console.log('Browser checks passed.', {
     xml: xml.length,
     png: png.length,
@@ -467,4 +468,161 @@ try {
   })
 } finally {
   await browser.close()
+}
+
+// Dark map details must stay visible under the course, and all other colors must
+// become the same purple. The legend must stay solid. Check this in every output.
+async function checkOverprint() {
+  const context = await browser.newContext({ viewport: { width: 1366, height: 768 } })
+  const page = await context.newPage()
+  page.setDefaultTimeout(10000)
+  const click = (name) => page.getByRole('button', { name, exact: true }).click()
+  const save = async (start) => {
+    const wait = page.waitForEvent('download', { timeout: 45000 })
+    await start()
+    return readFile(await (await wait).path())
+  }
+  const url = (type, data) => `data:${type};base64,` + data.toString('base64')
+  await page.goto(new URL('../dist/index.html', import.meta.url).href)
+  await page.waitForSelector('.surface img')
+
+  // The editor: the same view complete, without the course, and with the course on white.
+  const style = (css) =>
+    page.evaluate((text) => {
+      const node = document.getElementById('test') ?? document.createElement('style')
+      node.id = 'test'
+      node.textContent = text
+      document.head.append(node)
+    }, css)
+  const shot = async (css) => {
+    await style(css)
+    return url('image/png', await page.locator('.surface').screenshot())
+  }
+  const floats = '.map > :not(.surface), .editorLegend { visibility: hidden }'
+  const editor = {
+    full: await shot(floats),
+    map: await shot(floats + '.overlay { visibility: hidden }'),
+    ink: await shot(floats + '.surface img { visibility: hidden } .surface { background: #fff }'),
+  }
+  await style('')
+
+  // With a saved print area, all files show the same part of the map.
+  await click('Print area')
+  await click('Save area')
+  const menu = (name) =>
+    save(async () => {
+      await click('Export')
+      await click(name)
+    })
+  const svg = (await menu('Vector map (.svg)')).toString()
+  const png = await menu('Map with course (.png)')
+  await click('Print area')
+  const pdf = await save(() => click('Download PDF'))
+  const jpeg = pdf.subarray(
+    pdf.indexOf(Buffer.from([0xff, 0xd8, 0xff])),
+    pdf.lastIndexOf('endstream'),
+  )
+
+  const results = await page.evaluate(
+    async ({ editor, svg, png, jpeg }) => {
+      const load = async (src) => {
+        const img = new Image()
+        img.src = src
+        await img.decode()
+        return img
+      }
+      const picture = (text) => 'data:image/svg+xml,' + encodeURIComponent(text)
+      // Draw a source at 5 pixels per mm. The PDF page has a margin of 7 mm.
+      const pixels = async (src, w, h, margin = 0) => {
+        const canvas = document.createElement('canvas')
+        canvas.width = w
+        canvas.height = h
+        const ctx = canvas.getContext('2d', { willReadFrequently: true })
+        ctx.fillStyle = 'white'
+        ctx.fillRect(0, 0, w, h)
+        ctx.drawImage(await load(src), -margin, -margin, w + 2 * margin, h + 2 * margin)
+        return ctx.getImageData(0, 0, w, h).data
+      }
+      const light = (d, i) => 0.3 * d[i] + 0.59 * d[i + 1] + 0.11 * d[i + 2]
+      const near = (d, i, color, limit) => color.every((c, j) => Math.abs(d[i + j] - c) < limit)
+      const compare = (full, map, ink) => {
+        const n = { dark: 0, keptDark: 0, light: 0, purple: 0 }
+        for (let i = 0; i < full.length; i += 4) {
+          if (!near(ink, i, [172, 22, 159], 6)) continue
+          if (light(map, i) < 70) {
+            n.dark++
+            if (light(full, i) < 70) n.keptDark++
+          } else if (light(map, i) > 130) {
+            n.light++
+            if (near(full, i, [172, 22, 159], 40)) n.purple++
+          }
+        }
+        return n
+      }
+      const variant = (change) => {
+        const doc = new DOMParser().parseFromString(svg, 'image/svg+xml')
+        change(doc, doc.querySelector('[data-point]').closest('svg'))
+        return picture(new XMLSerializer().serializeToString(doc))
+      }
+      const doc = new DOMParser().parseFromString(svg, 'image/svg+xml').documentElement
+      const w = 5 * parseFloat(doc.getAttribute('width')),
+        h = 5 * parseFloat(doc.getAttribute('height'))
+      const map = await pixels(
+        variant((_, course) => course.remove()),
+        w,
+        h,
+      )
+      const onlyCourse = (doc, course) =>
+        [...doc.documentElement.children].forEach((node) => {
+          if (node !== course && node.localName === 'svg') node.remove()
+        })
+      const ink = await pixels(variant(onlyCourse), w, h)
+      const legend = [...doc.querySelectorAll('[aria-label="Course legend"]')].map((node) =>
+        ['x', 'y', 'width', 'height'].map((key) => 5 * node.getAttribute(key)),
+      )[0]
+      const legendChanges = (full) => {
+        const [x, y, width, height] = legend.map(Math.round)
+        let changed = 0
+        for (let row = y + 2; row < y + height - 2; row++)
+          for (let col = x + 2; col < x + width - 2; col++) {
+            const i = 4 * (row * w + col)
+            if (Math.abs(light(full, i) - light(ink, i)) > 90) changed++
+          }
+        return changed / (width * height)
+      }
+      const result = {}
+      for (const [name, src, margin] of [
+        ['svg', picture(svg), 0],
+        ['png', png, 0],
+        ['pdf', jpeg, 35],
+      ]) {
+        const full = await pixels(src, w, h, margin)
+        result[name] = { ...compare(full, map, ink), legend: legendChanges(full) }
+      }
+      const { width, height } = await load(editor.full)
+      const views = []
+      for (const key of ['full', 'map', 'ink']) views.push(await pixels(editor[key], width, height))
+      result.editor = compare(...views)
+      return result
+    },
+    { editor, svg, png: url('image/png', png), jpeg: url('image/jpeg', jpeg) },
+  )
+  console.log('Overprint', results)
+  for (const [name, n] of Object.entries(results)) {
+    assert.ok(n.dark > 20 && n.light > 1000, name + ' has too few pixels to compare')
+    assert.ok(n.keptDark > 0.9 * n.dark, name + ' hides dark map details')
+    assert.ok(n.purple > 0.9 * n.light, name + ' changes the purple')
+    if (n.legend !== undefined) assert.ok(n.legend < 0.02, name + ' changes the legend')
+  }
+  if (process.env.SAVE_IMAGES) {
+    const { writeFile } = await import('node:fs/promises')
+    const out = (name, data) => writeFile(process.env.SAVE_IMAGES + '/' + name, data)
+    await Promise.all([
+      out('course.svg', svg),
+      out('course.png', png),
+      out('course.jpg', jpeg),
+      out('editor.png', Buffer.from(editor.full.split(',')[1], 'base64')),
+    ])
+  }
+  await context.close()
 }

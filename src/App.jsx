@@ -49,7 +49,7 @@ import {
 } from './project.js'
 import PdfOptions from './PdfOptions.jsx'
 import { exportPdf } from './print.js'
-import { courseLayer, MapView, SymbolIcon, exportImage, exportVector } from './Map.jsx'
+import { canvasLayers, MapView, SymbolIcon, exportImage, exportVector } from './Map.jsx'
 import { demoMap, demoCourse } from './demo.js'
 import { openFile, restored, saveProject, download } from './io.js'
 import { controls, emptyCourse, legs, total, place, iofXml } from './course.js'
@@ -277,7 +277,7 @@ function App() {
       if (type === 'project') saveProject(map, project)
       if (type === 'pdf') {
         setBusy('Preparing A4 PDF...')
-        await exportPdf(map, plans, courseLayer, setBusy)
+        await exportPdf(map, plans, canvasLayers, setBusy)
       }
       if (type === 'xml') download(iofXml(course, map), course.name + '.xml', 'application/xml')
       if (type === 'svg') exportVector(map, course)
