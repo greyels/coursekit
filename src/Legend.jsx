@@ -735,7 +735,7 @@ export default function AppearanceSettings({ course, map, change }) {
         <button
           type="button"
           className="printReset"
-          onClick={() => change({ legend: appearance.legend })}
+          onClick={() => change({ ...appearance, diameter: undefined, numberSize: undefined })}
         >
           Reset sizes
         </button>

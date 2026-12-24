@@ -216,7 +216,7 @@ try {
   await page.locator('select[name=code]').selectOption(String(code))
   await click('Add visit')
   assert.equal(await page.locator('.row').count(), 5)
-  await page.locator('[data-point]').getByText('1/3', { exact: true }).waitFor()
+  await page.getByText('1/3', { exact: true }).waitFor()
   await click('Switch course')
   await page
     .locator('.courseList button')
@@ -250,7 +250,7 @@ try {
         .filter(Boolean),
     ),
   ].sort((a, b) => a - b)
-  const mapCodes = () => surface.locator('[data-point] text').allTextContents()
+  const mapCodes = () => surface.locator('[data-label] text').allTextContents()
   assert.deepEqual(await mapCodes(), codes.map(String))
   assert.equal(await surface.locator('g:has(> [data-point]) > line').count(), 0)
   assert.equal(await btn('Add control').count(), 0)
@@ -385,13 +385,14 @@ try {
   await click('Export')
   await click('Symbols and legend')
   const printControl = page.locator('.printWindow > svg [data-point="1"]')
+  const printNumber = page.locator('.printWindow > svg [data-label="1"] text')
   const diameter = page.getByRole('slider', { name: 'Control circle diameter', exact: true })
   const numberSize = page.getByRole('slider', { name: 'Control number size', exact: true })
   await diameter.fill('8')
   assert.equal(await printControl.locator('circle').first().getAttribute('r'), '4')
-  assert.equal(await printControl.locator('text').getAttribute('font-size'), '4.35')
+  assert.equal(await printNumber.getAttribute('font-size'), '4.35')
   await numberSize.fill('6')
-  assert.equal(await printControl.locator('text').getAttribute('font-size'), '6')
+  assert.equal(await printNumber.getAttribute('font-size'), '6')
   await page.locator('summary').getByText('Edit legend', { exact: true }).click()
   await page.getByLabel('Legend title').fill('Posten')
   await click('Control ' + code + ' Feature')
@@ -460,7 +461,7 @@ try {
   await page.goto('about:blank')
   await page.close()
   assert.deepEqual(errors, [])
-  if (!process.env.TEST_MAP) await checkOverprint()
+  if (!process.env.TEST_MAP) await Promise.all([checkOverprint(), checkNumbers()])
   console.log('Browser checks passed.', {
     xml: xml.length,
     png: png.length,
@@ -486,6 +487,18 @@ async function checkOverprint() {
   await page.goto(new URL('../dist/index.html', import.meta.url).href)
   await page.waitForSelector('.surface img')
 
+  // Put every number on the feature in its circle. Some of these features are black.
+  await page.evaluate(() => {
+    const key = 'coursekit:demo'
+    const saved = JSON.parse(localStorage.getItem(key))
+    const [course] = saved.courses
+    const codes = course.points.filter((p) => p.code).map((p) => [p.code, { x: 0, y: 0 }])
+    course.appearance = { numbers: Object.fromEntries(codes) }
+    localStorage.setItem(key, JSON.stringify(saved))
+  })
+  await page.reload()
+  await page.waitForSelector('.surface img')
+
   // The editor: the same view complete, without the course, and with the course on white.
   const style = (css) =>
     page.evaluate((text) => {
@@ -499,10 +512,12 @@ async function checkOverprint() {
     return url('image/png', await page.locator('.surface').screenshot())
   }
   const floats = '.map > :not(.surface), .editorLegend { visibility: hidden }'
+  const white = '.surface img { visibility: hidden } .surface { background: #fff }'
   const editor = {
     full: await shot(floats),
     map: await shot(floats + '.overlay { visibility: hidden }'),
-    ink: await shot(floats + '.surface img { visibility: hidden } .surface { background: #fff }'),
+    ink: await shot(floats + white + '[data-label] { visibility: hidden }'),
+    numbers: await shot(floats + white + '[data-pass] { visibility: hidden }'),
   }
   await style('')
 
@@ -545,9 +560,14 @@ async function checkOverprint() {
       }
       const light = (d, i) => 0.3 * d[i] + 0.59 * d[i + 1] + 0.11 * d[i + 2]
       const near = (d, i, color, limit) => color.every((c, j) => Math.abs(d[i + j] - c) < limit)
-      const compare = (full, map, ink) => {
-        const n = { dark: 0, keptDark: 0, light: 0, purple: 0 }
+      const compare = (full, map, ink, numbers) => {
+        const n = { dark: 0, keptDark: 0, light: 0, purple: 0, onDark: 0, readable: 0 }
         for (let i = 0; i < full.length; i += 4) {
+          if (near(numbers, i, [172, 22, 159], 6) && light(map, i) < 70) {
+            n.onDark++
+            // The purple has a brightness of 82. Its edges mix with the white border.
+            if (light(full, i) > 70) n.readable++
+          }
           if (!near(ink, i, [172, 22, 159], 6)) continue
           if (light(map, i) < 70) {
             n.dark++
@@ -576,7 +596,13 @@ async function checkOverprint() {
         [...doc.documentElement.children].forEach((node) => {
           if (node !== course && node.localName === 'svg') node.remove()
         })
-      const ink = await pixels(variant(onlyCourse), w, h)
+      const without = (selector) =>
+        variant((doc, course) => {
+          onlyCourse(doc, course)
+          doc.querySelectorAll(selector).forEach((node) => node.remove())
+        })
+      const ink = await pixels(without('[data-label]'), w, h)
+      const numbers = await pixels(without('[data-pass]'), w, h)
       const legend = [...doc.querySelectorAll('[aria-label="Course legend"]')].map((node) =>
         ['x', 'y', 'width', 'height'].map((key) => 5 * node.getAttribute(key)),
       )[0]
@@ -597,11 +623,12 @@ async function checkOverprint() {
         ['pdf', jpeg, 35],
       ]) {
         const full = await pixels(src, w, h, margin)
-        result[name] = { ...compare(full, map, ink), legend: legendChanges(full) }
+        result[name] = { ...compare(full, map, ink, numbers), legend: legendChanges(full) }
       }
       const { width, height } = await load(editor.full)
       const views = []
-      for (const key of ['full', 'map', 'ink']) views.push(await pixels(editor[key], width, height))
+      for (const key of ['full', 'map', 'ink', 'numbers'])
+        views.push(await pixels(editor[key], width, height))
       result.editor = compare(...views)
       return result
     },
@@ -612,6 +639,8 @@ async function checkOverprint() {
     assert.ok(n.dark > 20 && n.light > 1000, name + ' has too few pixels to compare')
     assert.ok(n.keptDark > 0.9 * n.dark, name + ' hides dark map details')
     assert.ok(n.purple > 0.9 * n.light, name + ' changes the purple')
+    assert.ok(n.onDark > 10, name + ' has no number on a dark object')
+    assert.ok(n.readable > 0.9 * n.onDark, name + ' hides a part of a number')
     if (n.legend !== undefined) assert.ok(n.legend < 0.02, name + ' changes the legend')
   }
   if (process.env.SAVE_IMAGES) {
@@ -624,5 +653,124 @@ async function checkOverprint() {
       out('editor.png', Buffer.from(editor.full.split(',')[1], 'base64')),
     ])
   }
+  await context.close()
+}
+
+// Drag a control number with the mouse and with touch, then check where it is saved.
+async function checkNumbers() {
+  const context = await browser.newContext({
+    viewport: { width: 1366, height: 768 },
+    hasTouch: true,
+  })
+  const page = await context.newPage()
+  page.setDefaultTimeout(10000)
+  const click = (name) => page.getByRole('button', { name, exact: true }).click()
+  const middle = async (locator) => {
+    const b = await locator.boundingBox()
+    return { x: b.x + b.width / 2, y: b.y + b.height / 2 }
+  }
+  const near = (a, b, limit = 2) => Math.hypot(a.x - b.x, a.y - b.y) < limit
+  const marker = page.locator('.surface [data-point="6"]')
+  const label = page.locator('.surface [data-label="6"] text')
+  const ring = marker.locator('circle').first()
+  const image = page.locator('.surface img')
+  const saved = () =>
+    page.evaluate(() => {
+      const { courses, active, overviewAppearance } = JSON.parse(
+        localStorage.getItem('coursekit:demo'),
+      )
+      return { course: courses[active].appearance?.numbers, overview: overviewAppearance?.numbers }
+    })
+  await page.goto(new URL('../dist/index.html', import.meta.url).href)
+  await image.waitFor()
+
+  const before = { label: await middle(label), ring: await middle(ring), map: await middle(image) }
+  const target = { x: before.label.x + 24, y: before.label.y + 31 }
+  await page.mouse.move(before.label.x, before.label.y)
+  await page.mouse.down()
+  await page.mouse.move(target.x, target.y, { steps: 6 })
+  assert.ok(near(await middle(label), target), 'the number follows the pointer')
+  await page.mouse.up()
+  assert.ok(near(await middle(label), target))
+  assert.ok(near(await middle(ring), before.ring, 0.5), 'the control stays')
+  assert.ok(near(await middle(image), before.map, 0.5), 'the map stays')
+  const code = Object.keys((await saved()).course)[0]
+  const offset = (await saved()).course[code]
+
+  // The offset stays the same after a reload and when the control moves.
+  await page.reload()
+  await image.waitFor()
+  assert.ok(near(await middle(label), target))
+  const from = await middle(ring)
+  await page.mouse.move(from.x, from.y)
+  await page.mouse.down()
+  await page.mouse.move(from.x - 40, from.y + 10, { steps: 6 })
+  await page.mouse.up()
+  assert.ok(near(await middle(label), { x: target.x - 40, y: target.y + 10 }))
+  await click('Undo')
+
+  // The SVG export and the print preview use the same offset in millimeters.
+  const wait = page.waitForEvent('download')
+  await click('Export')
+  await click('Vector map (.svg)')
+  const svg = (await readFile(await (await wait).path())).toString()
+  const position = await page.evaluate((text) => {
+    const doc = new DOMParser().parseFromString(text, 'image/svg+xml')
+    const place = (name) =>
+      doc
+        .querySelector(`[data-${name}="6"]`)
+        .getAttribute('transform')
+        .match(/-?[\d.]+/g)
+    const [a, b] = [place('point'), place('label')]
+    const unit = doc.querySelector('[data-label="6"] text').getAttribute('font-size') / 4.35
+    return [(b[0] - a[0]) / unit, (b[1] - a[1]) / unit]
+  }, svg)
+  assert.ok(Math.abs(position[0] - offset.x) < 0.01)
+  assert.ok(Math.abs(position[1] - offset.y) < 0.01)
+  await click('Print area')
+  const printed = async (name) => {
+    const node = page.locator(`.printWindow [data-${name}="6"]`)
+    return Number((await node.getAttribute('transform')).match(/-?[\d.]+/)[0])
+  }
+  assert.ok(Math.abs((await printed('label')) - (await printed('point')) - offset.x) < 0.01)
+  await page.keyboard.press('Escape')
+
+  // The page with all controls has its own positions.
+  await click('Switch course')
+  await click('All controls')
+  await page.locator('.surface [data-label]').first().waitFor()
+  const all = page.locator('.surface [data-label] text').first()
+  const start = await middle(all)
+  await page.mouse.move(start.x, start.y)
+  await page.mouse.down()
+  await page.mouse.move(start.x + 12, start.y - 20, { steps: 6 })
+  await page.mouse.up()
+  assert.ok(near(await middle(all), { x: start.x + 12, y: start.y - 20 }))
+  assert.equal(Object.keys((await saved()).overview).length, 1)
+  assert.deepEqual((await saved()).course, { [code]: offset })
+  await click('Switch course')
+  await page.locator('.courseList button').first().click()
+  // The other page has changed the view. A reload brings back the first one.
+  await page.reload()
+  await image.waitFor()
+
+  // Reset one number from the control dialog. A click on the number opens it.
+  await page.mouse.click(target.x, target.y)
+  await click('Reset number position')
+  assert.ok(near(await middle(label), before.label))
+  assert.deepEqual((await saved()).course, {})
+
+  // The same drag with a finger.
+  const session = await context.newCDPSession(page)
+  const touch = (type, p) =>
+    session.send('Input.dispatchTouchEvent', { type, touchPoints: p ? [p] : [] })
+  await touch('touchStart', before.label)
+  for (let i = 1; i <= 5; i++)
+    await touch('touchMove', { x: before.label.x + 5 * i, y: before.label.y + 6 * i })
+  await touch('touchEnd')
+  assert.ok(near(await middle(label), { x: before.label.x + 25, y: before.label.y + 30 }))
+  assert.ok(near(await middle(ring), before.ring, 0.5))
+  if (process.env.SAVE_IMAGES)
+    await page.locator('.surface').screenshot({ path: process.env.SAVE_IMAGES + '/numbers.png' })
   await context.close()
 }

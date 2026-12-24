@@ -1,6 +1,7 @@
 import { clamp } from './course.js'
 import { legendLayout, printMargin, symbolSizes } from './appearance.js'
 import { download } from './io.js'
+import { placeLabels } from './labels.js'
 
 // All page geometry is in millimeters. The print denominator is independent
 // of the source map scale, which stays fixed for measuring the legs.
@@ -125,6 +126,35 @@ export function cropWarning(plan) {
     )
   )
     return 'A marker or label may be cut off.'
+  const { radius, numberSize } = symbolSizes(plan.course)
+  const offsets = plan.course.appearance?.numbers
+  const labels = placeLabels(points, {
+    radius,
+    numberSize,
+    offsets,
+    overview: plan.course.overview,
+    printing: true,
+  })
+    .filter((label) => label.manual)
+    .map((label) => {
+      const { x, y } = points[label.index]
+      const half = { x: label.halfWidth, y: numberSize / 2 }
+      return { x: x + label.dx, y: y + label.dy, half }
+    })
+  if (labels.some(({ x, y, half }) => x < half.x || y < half.y || x > w - half.x || y > h - half.y))
+    return 'A marker or label may be cut off.'
+  const box = plan.legend
+  if (
+    box?.height &&
+    labels.some(
+      ({ x, y, half }) =>
+        x > box.x - half.x &&
+        x < box.x + box.width + half.x &&
+        y > box.y - half.y &&
+        y < box.y + box.height + half.y,
+    )
+  )
+    return 'The legend may cover a control number. Move the number or change the legend position.'
   if (plan.legend?.markers || plan.legend?.legs)
     return 'The legend may cover a course symbol or leg. Change its position or move the map.'
   return ''

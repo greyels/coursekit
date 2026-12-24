@@ -15,6 +15,7 @@ import {
 } from 'lucide-react'
 import { clamp, distance, meterFactor, nearestLeg, place } from './course.js'
 import { symbolSizes, legendLayout } from './appearance.js'
+import { limitOffset, placeLabels } from './labels.js'
 import { LegendDialog, LegendGraphic } from './Legend.jsx'
 import { printPlan, localCourse } from './print.js'
 import { download } from './io.js'
@@ -25,10 +26,10 @@ export const purple = '#ac169f'
 // Purple keeps its color on green, yellow or blue, which a plain multiply would not do.
 // A program without blend modes draws only the last pass visibly: solid purple.
 export const inkPasses = [
-  { blend: 'saturation', ink: '#ffffff', halo: '#ffffff' },
-  { blend: 'color-burn', ink: '#bfbfbf', halo: '#bfbfbf' },
-  { blend: 'color-dodge', ink: '#b6b6b6', halo: '#b6b6b6' },
-  { blend: 'multiply', ink: purple, halo: 'white' },
+  { blend: 'saturation', ink: '#ffffff' },
+  { blend: 'color-burn', ink: '#bfbfbf' },
+  { blend: 'color-dodge', ink: '#b6b6b6' },
+  { blend: 'multiply', ink: purple },
 ]
 export function SymbolIcon({ type, number }) {
   return (
@@ -52,6 +53,8 @@ export function Overlay({
   points,
   radius: r,
   numberSize = r * 1.45,
+  unit = 1,
+  offsets,
   selected,
   numbers = true,
   preview,
@@ -78,90 +81,22 @@ export function Overlay({
           />
         )
       })
-  const visits = new Map()
-  const labels = []
-  points.forEach((p, i) => {
-    if (p.type !== 'control') return
-    if (!visits.has(p.code)) visits.set(p.code, [])
-    visits.get(p.code).push(i)
-  })
+  const labels = new Map(
+    placeLabels(points, { radius: r, numberSize, unit, offsets, overview, printing }).map(
+      (label) => [label.index, label],
+    ),
+  )
   const symbols = points.map((p, i) => {
-    const prev = points[i - 1],
-      next = points[i + 1]
-    const angle = (q) => Math.atan2(q.y - p.y, q.x - p.x)
-    const turn = next && !overview ? (angle(next) * 180) / Math.PI : -90
-    const indices = visits.get(p.code)
-    if (indices && indices[0] !== i) return null
-    const number = overview
-      ? String(p.code)
-      : indices?.map((j) => j + Number(points[0].type !== 'start')).join('/')
-    const before = prev ? angle(prev) : 0,
-      after = next ? angle(next) : 0
-    const labelAngle = Math.atan2(
-      -Math.sin(before) - Math.sin(after),
-      -Math.cos(before) - Math.cos(after),
-    )
-    const labelSize = number?.length >= 3 ? (numberSize * 1.12) / 1.45 : numberSize
-    const labelRadius = numberSize / 1.45
-    const gap = r + labelRadius * 0.92
-    let dx = Math.cos(labelAngle) * gap,
-      dy = Math.sin(labelAngle) * gap
-    if (indices && (overview || printing || indices.length > 1)) {
-      // Prefer the outside of a bend, then try other angles to avoid ink.
-      const halfWidth = Math.min(2.1 * labelRadius, number.length * labelSize * 0.32)
-      let min = Infinity
-      for (let k = 0; k < 16; k++) {
-        const a =
-          (overview ? -Math.PI / 4 : labelAngle) +
-          (Math.ceil(k / 2) * (k % 2 ? 1 : -1) * Math.PI) / 8
-        const reach =
-          r +
-          labelRadius * 0.85 +
-          Math.abs(Math.cos(a)) * Math.max(0, halfWidth - 0.42 * labelRadius)
-        const x = p.x + reach * Math.cos(a),
-          y = p.y + reach * Math.sin(a)
-        let cost = k
-        for (const q of points)
-          if (
-            q !== p &&
-            Math.abs(x - q.x) < halfWidth + 1.35 * r &&
-            Math.abs(y - q.y) < r * 1.25 + labelRadius * 0.75
-          )
-            cost += 100
-        for (const q of labels)
-          if (
-            Math.abs(x - q.x) < halfWidth + q.halfWidth + 0.2 * r &&
-            Math.abs(y - q.y) < 1.6 * labelRadius
-          )
-            cost += 150
-        if (!overview)
-          for (let j = 1; j < points.length; j++) {
-            const u = points[j - 1],
-              v = points[j],
-              vx = v.x - u.x,
-              vy = v.y - u.y
-            const t = clamp(((x - u.x) * vx + (y - u.y) * vy) / (vx * vx + vy * vy || 1), 0, 1)
-            if (
-              Math.abs(x - u.x - t * vx) < halfWidth + 0.25 * r &&
-              Math.abs(y - u.y - t * vy) < 0.9 * labelRadius
-            )
-              cost += 50
-          }
-        if (cost < min) {
-          min = cost
-          dx = x - p.x
-          dy = y - p.y
-        }
-        if (cost === k) break
-      }
-      labels.push({ x: p.x + dx, y: p.y + dy, halfWidth })
-    }
-    return { p, i, turn, number, dx, dy, labelSize, labelRadius, indices }
+    const next = points[i + 1]
+    const turn = next && !overview ? (Math.atan2(next.y - p.y, next.x - p.x) * 180) / Math.PI : -90
+    const label = labels.get(i)
+    // A repeated visit is part of the first marker.
+    return p.type === 'control' && !label ? null : { p, i, turn, label }
   })
   // Only the last pass takes part in pointer events.
-  const marker = (symbol, { ink, halo }, last) => {
+  const marker = (symbol, last) => {
     if (!symbol) return null
-    const { p, i, turn, number, dx, dy, labelSize, labelRadius } = symbol
+    const { p, i, turn } = symbol
     return (
       <g key={i} transform={`translate(${p.x} ${p.y})`} data-point={last ? i : undefined}>
         {p.type === 'start' ? (
@@ -173,29 +108,43 @@ export function Overlay({
           <circle r={size(p)} />
         )}
         {p.type === 'finish' && <circle r={r * 0.89} />}
-        {p.type === 'control' && numbers && (
-          <text
-            x={dx}
-            y={dy + labelRadius * 0.43}
-            fontFamily="Arial, sans-serif"
-            fontSize={labelSize}
-            fontWeight="bold"
-            textAnchor="middle"
-            fill={ink}
-            stroke={halo}
-            strokeWidth={labelRadius * 0.22}
-            paintOrder="stroke"
-            textLength={number.length > 5 ? 4.1 * labelRadius : undefined}
-            lengthAdjust="spacingAndGlyphs"
-          >
-            {number}
-          </text>
-        )}
         {last && !printing && <circle r={size(p) + 4} fill="transparent" stroke="none" />}
       </g>
     )
   }
-  const highlight = symbols.find((s) => s && (s.i === selected || s.indices?.includes(selected)))
+  // Numbers must stay readable on black objects. They are solid and lie on top.
+  const number = ({ p, i, label }) => (
+    <g key={i} transform={`translate(${p.x + label.dx} ${p.y + label.dy})`} data-label={i}>
+      {!printing && (
+        <rect
+          x={-label.halfWidth - 3}
+          y={-label.radius * 0.75 - 3}
+          width={2 * label.halfWidth + 6}
+          height={label.radius * 1.5 + 6}
+          fill="transparent"
+          stroke="none"
+        />
+      )}
+      <text
+        y={label.radius * 0.43}
+        fontFamily="Arial, sans-serif"
+        fontSize={label.size}
+        fontWeight="bold"
+        textAnchor="middle"
+        fill={purple}
+        stroke="white"
+        strokeWidth={label.radius * 0.22}
+        paintOrder="stroke"
+        textLength={label.number.length > 5 ? 4.1 * label.radius : undefined}
+        lengthAdjust="spacingAndGlyphs"
+      >
+        {label.number}
+      </text>
+    </g>
+  )
+  const highlight = symbols.find(
+    (s) => s && (s.i === selected || s.label?.indices.includes(selected)),
+  )
   return (
     <g fill="none" strokeWidth={r * 0.17} strokeLinejoin="round">
       {highlight && (
@@ -210,7 +159,7 @@ export function Overlay({
           pointerEvents="none"
         />
       )}
-      {(pass ? [pass] : inkPasses).map((layer) => {
+      {(pass === 'numbers' ? [] : pass ? [pass] : inkPasses).map((layer) => {
         const last = layer.blend === 'multiply'
         return (
           <g
@@ -218,13 +167,14 @@ export function Overlay({
             stroke={layer.ink}
             style={pass ? undefined : { mixBlendMode: layer.blend }}
             pointerEvents={last ? undefined : 'none'}
-            aria-hidden={last ? undefined : true}
+            data-pass={layer.blend}
           >
             {lines}
-            {symbols.map((symbol) => marker(symbol, layer, last))}
+            {symbols.map((symbol) => marker(symbol, last))}
           </g>
         )
       })}
+      {numbers && (!pass || pass === 'numbers') && symbols.filter((s) => s?.label).map(number)}
       {preview && (
         <g
           className={preview.after == null ? undefined : 'insertPoint'}
@@ -274,6 +224,8 @@ function courseInk(map, course, pass) {
       points={course.points}
       radius={map.units * radius}
       numberSize={map.units * numberSize}
+      unit={map.units}
+      offsets={course.appearance?.numbers}
       printing
       overview={course.overview}
       pass={pass}
@@ -298,14 +250,23 @@ function courseLayer(map, course, legend) {
 }
 
 // An SVG image cannot blend with the canvas below it. A canvas needs one image for
-// each pass, drawn with the blend mode of that pass. The legend stays solid.
+// each pass, drawn with the blend mode of that pass. Numbers and legend stay solid.
 export function canvasLayers(map, course, legend) {
   return [
     ...inkPasses.map((pass) => ({
       blend: pass.blend,
       svg: courseSvg(map, courseInk(map, course, pass)),
     })),
-    { blend: 'source-over', svg: courseSvg(map, legendInk(map, legend)) },
+    {
+      blend: 'source-over',
+      svg: courseSvg(
+        map,
+        <>
+          {courseInk(map, course, 'numbers')}
+          {legendInk(map, legend)}
+        </>,
+      ),
+    },
   ]
 }
 
@@ -409,6 +370,7 @@ export function MapView({
   const [size, setSize] = useState({ w: 0, h: 0 })
   const [view, setView] = useState(null)
   const [draft, setDraft] = useState(null)
+  const [numberDraft, setNumberDraft] = useState(null)
   const [preview, setPreview] = useState(null)
   const [image, setImage] = useState('')
   const [layers, setLayers] = useState(false)
@@ -467,10 +429,27 @@ export function MapView({
   const screenUnit =
     clamp(3 * map.units * v.s, map.key === 'demo' ? (w < 500 ? 12 : 16) : 9, 36) / 3
   const placing = !['select', 'pan'].includes(tool)
+  const labelStyle = {
+    radius: screenUnit * symbols.radius,
+    numberSize: screenUnit * symbols.numberSize,
+    unit: screenUnit,
+    overview: course.overview,
+  }
+  function labelOffset(points, i, offsets) {
+    const label = placeLabels(points.map(screen), { ...labelStyle, offsets }).find(
+      (label) => label.index === i,
+    )
+    return { code: label.code, x: label.dx / screenUnit, y: label.dy / screenUnit }
+  }
+  // A number belongs to its control. Only the number itself can also move alone.
+  function pointAt(e) {
+    const { point, label } = e.target.closest('[data-point], [data-label]')?.dataset ?? {}
+    return Number(point ?? label ?? -1)
+  }
   // With a mouse or pen, a point on a leg can take a new control.
   function legAt(e, p) {
     if (tool !== 'select' || course.overview || e.pointerType === 'touch') return null
-    if (e.target.closest('[data-point]')) return null
+    if (pointAt(e) >= 0) return null
     return nearestLeg(points.map(screen), p, 8, screenUnit * symbols.radius * 1.25 + 4)
   }
   function zoom(factor, center = { x: w / 2, y: h / 2 }) {
@@ -538,19 +517,23 @@ export function MapView({
       const [a, b] = touches.current.values()
       drag.current = { pinch: distance(a, b) }
       setDraft(null)
+      setNumberDraft(null)
       return
     }
-    const hit = tool === 'select' && e.button === 0 ? e.target.closest('[data-point]') : null
-    const i = hit ? Number(hit.dataset.point) : -1
+    const i = tool === 'select' && e.button === 0 ? pointAt(e) : -1
     const site = tool === 'control' ? e.target.closest('[data-site]')?.dataset.site : null
-    const activeHit = tool === 'control' ? e.target.closest('[data-point]')?.dataset.point : null
+    const activeHit = tool === 'control' ? pointAt(e) : -1
     const reuse = site
       ? available.find((q) => q.code === +site)
       : points[activeHit]?.type === 'control'
         ? points[activeHit]
         : null
     const leg = e.button === 0 ? legAt(e, p) : null
-    drag.current = { p, i, v, reuse, leg, pan: tool === 'pan' || e.button === 1 }
+    const number =
+      i >= 0 && e.target.closest('[data-label]')
+        ? labelOffset(points, i, course.appearance?.numbers)
+        : null
+    drag.current = { p, i, v, reuse, leg, number, pan: tool === 'pan' || e.button === 1 }
     if (i >= 0) select(i)
     else if (leg) select(null)
     setPreview(null)
@@ -577,7 +560,12 @@ export function MapView({
     d.moved = true
     const dx = (p.x - d.p.x) / d.v.s,
       dy = (p.y - d.p.y) / d.v.s
-    if (d.leg) {
+    if (d.number) {
+      const { code, x, y } = d.number
+      const offset = { x: x + (p.x - d.p.x) / screenUnit, y: y + (p.y - d.p.y) / screenUnit }
+      d.numbers = { ...course.appearance?.numbers, [code]: limitOffset(offset) }
+      setNumberDraft(d.numbers)
+    } else if (d.leg) {
       const at = position(p)
       d.insert = { x: clamp(at.x, 0, map.width), y: clamp(at.y, 0, map.height) }
       const pool = new Map(available.map((q) => [q.code, q]))
@@ -600,8 +588,10 @@ export function MapView({
     if (!d || touches.current.size) return
     drag.current = null
     setDraft(null)
+    setNumberDraft(null)
     if ('pinch' in d || e.type === 'pointercancel') return
-    if (d.next) move(d.next)
+    if (d.numbers) onAppearance({ ...course.appearance, numbers: d.numbers })
+    else if (d.next) move(d.next)
     else if (d.leg) add(d.insert ?? position(d.leg), d.leg.after, 'control')
     else if (!d.moved && !d.pan) {
       if (d.i >= 0) edit(d.i)
@@ -658,9 +648,8 @@ export function MapView({
             ))}
           <Overlay
             points={actual.map(screen)}
-            overview={course.overview}
-            radius={screenUnit * symbols.radius}
-            numberSize={screenUnit * symbols.numberSize}
+            {...labelStyle}
+            offsets={numberDraft ?? course.appearance?.numbers}
             selected={selected}
             numbers={numbers}
             preview={preview}
