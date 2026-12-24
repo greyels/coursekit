@@ -7,7 +7,7 @@ Build the app first (see [Development](#development)). Then open `dist/index.htm
 1. Choose **Open map** or drop an OCAD base map onto the window. Files stay on this device. The original map stays unchanged.
 2. Check the scale in the lower left. Click it to edit the scale if needed.
 3. Choose **Start** and click the map. Click the controls in running order. Choose **Finish** and click the finish location. Press Escape to return to selection.
-4. Click a symbol in the on-map legend to edit it. Drag any marker to move it. To add a control between two points, move the mouse over the line and click the plus sign, or drag it to the new place. Click a marker or its row menu to edit, insert or delete a point. Drag a grip to change the order. The arrows in the edit window also work on touch screens.
+4. Click a symbol in the on-map legend to edit it. Drag any marker to move it. Drag a control number to move only the number, up to 15 mm from its control. **Reset number position** in the control window puts it back. To add a control between two points, move the mouse over the line and click the plus sign, or drag it to the new place. Click a marker or its row menu to edit, insert or delete a point. Drag a grip to change the order. The arrows in the edit window also work on touch screens.
 5. Scroll or pinch to zoom. Drag the background to pan. Click a row to center the map there. Use **Fit course** to see all the points.
 6. Click the pencil to change the course name and estimated pace. The initial pace is 8 min/km. All lengths are straight lines. The estimate ignores slope, terrain and detours.
 7. Choose **Export** to save a copy. Ctrl+S or Command+S saves the project. Ctrl+Z or Command+Z undoes a change. Add Shift to redo.

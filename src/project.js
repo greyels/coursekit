@@ -59,14 +59,16 @@ export function removeCourse(project) {
   const { active, overviewAppearance } = project
   const courses = project.courses.filter((_, i) => i !== active)
   const next = { ...project, courses, active: Math.max(0, active - 1) }
-  const legend = overviewAppearance?.legend
-  if (legend?.entries) {
-    const pool = controlPool(courses)
-    const entries = Object.fromEntries(
-      Object.entries(legend.entries).filter(([code]) => pool.has(Number(code))),
-    )
-    next.overviewAppearance = { ...overviewAppearance, legend: { ...legend, entries } }
-  }
+  const { legend, numbers } = overviewAppearance ?? {}
+  const pool = controlPool(courses)
+  const used = (edits) =>
+    Object.fromEntries(Object.entries(edits).filter(([code]) => pool.has(Number(code))))
+  if (legend?.entries)
+    next.overviewAppearance = {
+      ...overviewAppearance,
+      legend: { ...legend, entries: used(legend.entries) },
+    }
+  if (numbers) next.overviewAppearance = { ...next.overviewAppearance, numbers: used(numbers) }
   return next
 }
 
@@ -95,6 +97,21 @@ export function replaceCourse(project, course) {
   return { ...project, courses }
 }
 
+// Legend entries and number positions are both saved by control code.
+function editCode(appearance, code, change) {
+  let next = appearance
+  const edited = (edits) => {
+    const copy = { ...edits }
+    change(copy)
+    return copy
+  }
+  const entries = appearance?.legend?.entries
+  if (entries?.[code])
+    next = { ...next, legend: { ...appearance.legend, entries: edited(entries) } }
+  if (appearance?.numbers?.[code]) next = { ...next, numbers: edited(appearance.numbers) }
+  return next
+}
+
 // When the last visit is deleted, its code may be allocated to a new location.
 export function removeVisit(project, index) {
   const course = project.courses[project.active]
@@ -106,10 +123,9 @@ export function removeVisit(project, index) {
       return { ...appearance, legend: { ...legend, start: undefined, startDistance: undefined } }
     if (point.type === 'finish' && legend)
       return { ...appearance, legend: { ...legend, finish: undefined } }
-    if (!legend?.entries?.[point.code]) return appearance
-    const entries = { ...legend.entries }
-    delete entries[point.code]
-    return { ...appearance, legend: { ...legend, entries } }
+    return editCode(appearance, point.code, (edits) => {
+      delete edits[point.code]
+    })
   }
   const next = { ...course, points }
   if (course.appearance && !points.some((p) => p.type === point.type && p.code === point.code)) {
@@ -124,19 +140,19 @@ export function removeVisit(project, index) {
 
 // One code identifies one physical control, including repeated visits.
 export function changeSite(project, code, replacement) {
-  function renameLegendCode(appearance) {
-    const previous = appearance?.legend?.entries
-    if (!replacement.code || replacement.code === code || !previous?.[code]) return appearance
-    const entries = { ...previous, [replacement.code]: previous[code] }
-    delete entries[code]
-    return { ...appearance, legend: { ...appearance.legend, entries } }
+  function renameCode(appearance) {
+    if (!replacement.code || replacement.code === code) return appearance
+    return editCode(appearance, code, (edits) => {
+      edits[replacement.code] = edits[code]
+      delete edits[code]
+    })
   }
-  const overviewAppearance = renameLegendCode(project.overviewAppearance)
+  const overviewAppearance = renameCode(project.overviewAppearance)
   return {
     ...project,
     ...(overviewAppearance && { overviewAppearance }),
     courses: project.courses.map((course) => {
-      const appearance = renameLegendCode(course.appearance)
+      const appearance = renameCode(course.appearance)
       return {
         ...course,
         ...(appearance && { appearance }),

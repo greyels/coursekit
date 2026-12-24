@@ -200,7 +200,13 @@ export default function PrintPreview({ map, plan, change, reset, view, preview, 
                 height={map.height / units}
               />
             )}
-            <Overlay points={local.points} {...symbols} printing overview={plan.course.overview} />
+            <Overlay
+              points={local.points}
+              {...symbols}
+              offsets={plan.course.appearance?.numbers}
+              printing
+              overview={plan.course.overview}
+            />
             <LegendGraphic legend={plan.legend} className="previewLegend" />
           </svg>
         </div>

@@ -173,6 +173,19 @@ function App() {
     setPending({ changed, site, used })
     show('move')
   }
+  function changeAppearance(appearance) {
+    commit(
+      isAll
+        ? { ...project, overviewAppearance: appearance }
+        : replaceCourse(project, { ...course, appearance }),
+    )
+  }
+  function resetNumber(code) {
+    const numbers = { ...course.appearance.numbers }
+    delete numbers[code]
+    changeAppearance({ ...course.appearance, numbers })
+    close()
+  }
   function undo() {
     if (!past.length) return
     setHistory({ past: past.slice(0, -1), now: past.at(-1), future: [project, ...future] })
@@ -730,13 +743,7 @@ function App() {
           viewRef={mapView}
           areaSet={!!course.printArea}
           onArea={() => show('pdf')}
-          onAppearance={(appearance) =>
-            commit(
-              isAll
-                ? { ...project, overviewAppearance: appearance }
-                : replaceCourse(project, { ...course, appearance }),
-            )
-          }
+          onAppearance={changeAppearance}
           onScale={() => show('map')}
         />
       </div>
@@ -792,8 +799,9 @@ function App() {
                     <MousePointer2 />
                     Edit and navigate
                   </p>
-                  Drag a symbol to move it. Click it to edit or delete it. Drag the handles to
-                  change the order. Scroll or pinch to zoom. Drag the background to pan.
+                  Drag a symbol to move it. Drag a control number to move only the number. Click a
+                  symbol to edit or delete it. Drag the handles to change the order. Scroll or pinch
+                  to zoom. Drag the background to pan.
                   <p>
                     <Crop />
                     Choose the print area
@@ -957,6 +965,9 @@ function App() {
                       setDrawer(false)
                       close()
                     })}
+                    {point.type === 'control' &&
+                      course.appearance?.numbers?.[point.code] &&
+                      action(RotateCcw, 'Reset number position', () => resetNumber(point.code))}
                     {!isAll && (
                       <>
                         {point.type !== 'finish' &&

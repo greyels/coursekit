@@ -493,7 +493,8 @@ footer button svg {
 .surface.pan:active {
   cursor: grabbing;
 }
-.surface.select [data-point] {
+.surface.select [data-point],
+.surface.select [data-label] {
   cursor: move;
 }
 .surface.select.onLeg {

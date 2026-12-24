@@ -1,6 +1,7 @@
 import { automaticSymbols } from './features.js'
 import { validSymbols, finishRoutes, validInstructions, validMetres } from './descriptions.js'
 import { controls, legs, total } from './course.js'
+import { validNumbers } from './labels.js'
 
 export const dimensions = {
   diameter: { label: 'Control circle diameter', min: 3, max: 12, initial: 6 },
@@ -208,6 +209,7 @@ export function validAppearance(value) {
     )
       return false
   }
+  if (!validNumbers(value.numbers)) return false
   const legend = value.legend
   if (legend == null) return true
   if (typeof legend !== 'object' || Array.isArray(legend)) return false
