@@ -28,6 +28,7 @@ import {
   RotateCcw,
   Route,
   Save,
+  Scissors,
   Trash2,
   Undo2,
   X,
@@ -180,6 +181,19 @@ function App() {
         : replaceCourse(project, { ...course, appearance }),
     )
   }
+  function changeGaps(i, gaps) {
+    const p = points[i]
+    const next = gaps.length ? gaps : undefined
+    // All visits to a control on all courses show the same gaps.
+    if (p.type === 'control') commit(changeSite(project, p.code, { gaps: next }))
+    else update(points.map((q) => (q === p ? { ...q, gaps: next } : q)))
+  }
+  function cut() {
+    close()
+    setDrawer(false)
+    setFocus({ i: selected, close: true })
+    changeTool('cut')
+  }
   function resetNumber(code) {
     const numbers = { ...course.appearance.numbers }
     delete numbers[code]
@@ -319,6 +333,10 @@ function App() {
   useEffect(() => {
     if (modal) dialog.current?.showModal()
   }, [modal])
+  // The cut tool works on the selected symbol only.
+  useEffect(() => {
+    if (tool === 'cut' && !point) changeTool('select')
+  }, [tool, point])
   useEffect(() => {
     function key(e) {
       if (modal || busy || e.target.closest?.('.legendDialog')) return
@@ -744,6 +762,7 @@ function App() {
           areaSet={!!course.printArea}
           onArea={() => show('pdf')}
           onAppearance={changeAppearance}
+          onGaps={changeGaps}
           onScale={() => show('map')}
         />
       </div>
@@ -800,8 +819,9 @@ function App() {
                     Edit and navigate
                   </p>
                   Drag a symbol to move it. Drag a control number to move only the number. Click a
-                  symbol to edit or delete it. Drag the handles to change the order. Scroll or pinch
-                  to zoom. Drag the background to pan.
+                  symbol and choose Cut circle to show a map detail under it. Click a symbol to edit
+                  or delete it. Drag the handles to change the order. Scroll or pinch to zoom. Drag
+                  the background to pan.
                   <p>
                     <Crop />
                     Choose the print area
@@ -965,6 +985,7 @@ function App() {
                       setDrawer(false)
                       close()
                     })}
+                    {action(Scissors, point.type === 'start' ? 'Cut triangle' : 'Cut circle', cut)}
                     {point.type === 'control' &&
                       course.appearance?.numbers?.[point.code] &&
                       action(RotateCcw, 'Reset number position', () => resetNumber(point.code))}

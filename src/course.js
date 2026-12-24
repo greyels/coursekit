@@ -1,3 +1,5 @@
+import { validGaps } from './gaps.js'
+
 export const emptyCourse = (name) => ({ name, points: [], pace: 8 })
 export const controls = (course) => course.points.filter((p) => p.type === 'control')
 export const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y)
@@ -8,8 +10,11 @@ export function place(points, type, pos, after, pool = new Map()) {
   const next = points.slice()
   if (type !== 'control') {
     const index = points.findIndex((p) => p.type === type)
-    if (index >= 0) next[index] = { ...points[index], ...pos }
-    else next.splice(type === 'start' ? 0 : next.length, 0, { type, ...pos })
+    if (index >= 0) {
+      // Gaps belong to the old place.
+      const { gaps, ...old } = points[index]
+      next[index] = { ...old, ...pos }
+    } else next.splice(type === 'start' ? 0 : next.length, 0, { type, ...pos })
   } else {
     let code = 31
     while (pool.has(code) || points.some((p) => p.code === code)) code++
@@ -66,7 +71,8 @@ export function validCourse(course, map) {
       p.x < 0 ||
       p.y < 0 ||
       p.x > map.width ||
-      p.y > map.height
+      p.y > map.height ||
+      !validGaps(p.gaps)
     )
       return false
     if (p.type === 'start') return i === 0

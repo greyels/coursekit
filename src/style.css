@@ -1471,3 +1471,27 @@ form select {
   padding: 7px;
   margin-top: 5px;
 }
+.cutBar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 8px 7px 16px;
+}
+.cutBar button {
+  flex: none;
+  padding: 7px 11px;
+  border-radius: 7px;
+  font-weight: 600;
+}
+.cutBar button:disabled {
+  opacity: 0.45;
+}
+.surface.cut {
+  cursor: grab;
+}
+.cutTool [data-cut] {
+  cursor: crosshair;
+}
+.cutTool [data-cut]:not([data-cut='ring']) {
+  cursor: pointer;
+}
