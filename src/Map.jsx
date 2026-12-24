@@ -12,6 +12,7 @@ import {
   Check,
   X,
   Scan,
+  Undo2,
 } from 'lucide-react'
 import { clamp, distance, meterFactor, nearestLeg, place } from './course.js'
 import { symbolSizes, legendLayout } from './appearance.js'
@@ -24,6 +25,7 @@ import {
   moveEdge,
   outline,
   removeGap,
+  sweep,
   triangle,
   turnBetween,
 } from './gaps.js'
@@ -247,6 +249,24 @@ function CutTool({ point, radius, turn }) {
           )
         }),
       )}
+      {gaps.map((gap, i) => {
+        // A button beside the middle of the gap, outside the symbol.
+        const middle = gap.from + sweep(gap) / 2
+        const edge = at(middle),
+          out = direction(middle)
+        return (
+          <g
+            key={i}
+            data-cut={'delete:' + i}
+            transform={`translate(${edge.x + 21 * out.x} ${edge.y + 21 * out.y})`}
+          >
+            <title>Delete this gap</title>
+            <circle r="11" fill="transparent" />
+            <circle r="7.5" fill="white" stroke="#fb692d" strokeWidth="1.5" />
+            <path d="M-2.6 -2.6L2.6 2.6M2.6 -2.6L-2.6 2.6" stroke="#d84612" strokeWidth="1.7" />
+          </g>
+        )
+      })}
     </g>
   )
 }
@@ -417,6 +437,7 @@ export function MapView({
   onArea,
   onAppearance,
   onGaps,
+  undoCut,
   areaSet,
   onScale,
   available,
@@ -629,6 +650,7 @@ export function MapView({
     }
     if (!d.moved && distance(d.p, p) < 4) return
     d.moved = true
+    if (d.handle?.startsWith('delete')) return
     if (d.handle) {
       // Follow the pointer around the symbol, also over north and past a half turn.
       const angle = angleTo(screen(cutting), p)
@@ -673,6 +695,15 @@ export function MapView({
     setDraft(null)
     setNumberDraft(null)
     if ('pinch' in d || e.type === 'pointercancel') return
+    if (d.handle?.startsWith('delete')) {
+      const index = +d.handle.split(':')[1]
+      if (!d.moved)
+        onGaps(
+          selected,
+          d.gaps.filter((_, i) => i !== index),
+        )
+      return
+    }
     if (d.handle) {
       const next = d.moved ? d.changed : d.handle === 'ring' ? removeGap(d.gaps, d.start) : d.gaps
       if (next !== d.gaps && (d.moved || next.length < d.gaps.length)) onGaps(selected, next)
@@ -885,9 +916,12 @@ export function MapView({
       {cutting && (
         <div className="float hint cutBar" role="group" aria-label="Cut tool">
           <span>
-            Drag along the {cutting.type === 'start' ? 'triangle' : 'circle'} to cut it. Click a gap
-            to delete it.
+            Drag along the {cutting.type === 'start' ? 'triangle' : 'circle'} to cut it. Click x to
+            delete a gap.
           </span>
+          <button disabled={!undoCut} onClick={undoCut} aria-label="Undo cut" title="Undo cut">
+            <Undo2 size={17} />
+          </button>
           <button disabled={!cutting.gaps?.length} onClick={() => onGaps(selected, [])}>
             Reset {cutting.type === 'start' ? 'triangle' : 'circle'}
           </button>

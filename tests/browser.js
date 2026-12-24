@@ -848,6 +848,21 @@ async function checkGaps() {
   const inside = await on(0)
   await page.mouse.click(inside.x, inside.y)
   close((await saved(4))[1], [{ from: 80, to: 160 }])
+  // Undo and redo keep the tool open. The button in the bar undoes only cuts.
+  const undoCut = page.getByRole('button', { name: 'Undo cut', exact: true })
+  await undoCut.click()
+  assert.equal((await saved(4))[1].length, 2)
+  await click('Redo')
+  assert.equal((await saved(4))[1].length, 1)
+  for (let i = 0; i < 4; i++) await undoCut.click()
+  assert.ok((await saved(4)).every((gaps) => !gaps?.length))
+  assert.ok(await undoCut.isDisabled(), 'the course itself is not undone')
+  assert.equal(await ring.count(), 1)
+  for (let i = 0; i < 3; i++) await click('Redo')
+  assert.equal((await saved(4))[1].length, 2)
+  // The x beside a gap deletes this gap only.
+  await page.locator('.cutTool [data-cut="delete:1"]').click()
+  close((await saved(4))[1], [{ from: 80, to: 160 }])
   // The same with a finger.
   const session = await context.newCDPSession(page)
   const touch = (type, p) =>
@@ -890,6 +905,7 @@ async function checkGaps() {
   assert.equal(await page.locator('.surface [data-point="8"] path').count(), 2)
   await click('Undo')
   assert.equal(await page.locator('.surface [data-point="8"] path').count(), 0)
+  await click('Done')
   await page.locator('.surface [data-point="0"] circle').last().click()
   await click('Cut triangle')
   await ring.waitFor()
@@ -915,8 +931,15 @@ async function checkGaps() {
   await page.keyboard.press('Escape')
   assert.equal(await page.locator('.cutBar').count(), 0)
 
-  // Moving the control removes its gaps on all courses.
   await click('Fit course')
+  // The control window can remove all gaps, also without the cut tool.
+  await page.locator('.surface [data-point="4"] circle').last().click()
+  await click('Reset circle')
+  assert.ok((await saved(4)).every((gaps) => !gaps?.length))
+  await click('Undo')
+  assert.equal((await saved(4))[0].length, 2)
+
+  // Moving the control removes its gaps on all courses.
   const box = await page.locator('.surface [data-point="4"] circle').first().boundingBox()
   const at = { x: box.x + box.width / 2, y: box.y + box.height / 2 }
   await page.mouse.move(at.x, at.y)

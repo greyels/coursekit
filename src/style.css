@@ -1495,3 +1495,13 @@ form select {
 .cutTool [data-cut]:not([data-cut='ring']) {
   cursor: pointer;
 }
+@media (max-width: 560px) {
+  .cutBar {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    padding-top: 11px;
+  }
+  .cutBar span {
+    flex-basis: 100%;
+  }
+}

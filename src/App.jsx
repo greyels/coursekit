@@ -46,6 +46,7 @@ import {
   replaceCourse,
   complete,
   changeSite,
+  sameSite,
   singleCourse,
 } from './project.js'
 import PdfOptions from './PdfOptions.jsx'
@@ -200,15 +201,28 @@ function App() {
     changeAppearance({ ...course.appearance, numbers })
     close()
   }
+  // The selected symbol in another state of the project, if it is still at the same place.
+  function samePoint(state) {
+    if (!state || !point || state.active !== active || !!state.showAll !== isAll) return null
+    const other = (isAll ? allControls(state) : state.courses[active]).points[selected]
+    const same = other?.type === point.type && other.code === point.code && sameSite(other, point)
+    return same ? other : null
+  }
+  // The cut tool stays open, so that several cuts can be undone one after the other.
+  function afterStep(state) {
+    if (tool !== 'cut' || !samePoint(state)) choose('select')
+  }
+  const beforeCut = tool === 'cut' ? samePoint(past.at(-1)) : null
+  const canUndoCut = !!beforeCut && beforeCut.gaps !== point.gaps
   function undo() {
     if (!past.length) return
     setHistory({ past: past.slice(0, -1), now: past.at(-1), future: [project, ...future] })
-    choose('select')
+    afterStep(past.at(-1))
   }
   function redo() {
     if (!future.length) return
     setHistory({ past: [...past, project], now: future[0], future: future.slice(1) })
-    choose('select')
+    afterStep(future[0])
   }
   function edit(i) {
     select(i)
@@ -763,6 +777,7 @@ function App() {
           onArea={() => show('pdf')}
           onAppearance={changeAppearance}
           onGaps={changeGaps}
+          undoCut={canUndoCut ? undo : null}
           onScale={() => show('map')}
         />
       </div>
@@ -986,6 +1001,15 @@ function App() {
                       close()
                     })}
                     {action(Scissors, point.type === 'start' ? 'Cut triangle' : 'Cut circle', cut)}
+                    {point.gaps?.length > 0 &&
+                      action(
+                        RotateCcw,
+                        point.type === 'start' ? 'Reset triangle' : 'Reset circle',
+                        () => {
+                          changeGaps(selected, [])
+                          close()
+                        },
+                      )}
                     {point.type === 'control' &&
                       course.appearance?.numbers?.[point.code] &&
                       action(RotateCcw, 'Reset number position', () => resetNumber(point.code))}
