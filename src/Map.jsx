@@ -16,6 +16,17 @@ import {
 import { clamp, distance, meterFactor, nearestLeg, place } from './course.js'
 import { symbolSizes, legendLayout } from './appearance.js'
 import { limitOffset, placeLabels } from './labels.js'
+import {
+  addGap,
+  angleTo,
+  direction,
+  edgePoint,
+  moveEdge,
+  outline,
+  removeGap,
+  triangle,
+  turnBetween,
+} from './gaps.js'
 import { LegendDialog, LegendGraphic } from './Legend.jsx'
 import { printPlan, localCourse } from './print.js'
 import { download } from './io.js'
@@ -49,6 +60,10 @@ export function SymbolIcon({ type, number }) {
   )
 }
 
+const symbolSize = (p, r) => (p.type === 'control' ? r : r * 1.25)
+const startTurn = (p, next) =>
+  next ? (Math.atan2(next.y - p.y, next.x - p.x) * 180) / Math.PI : -90
+
 export function Overlay({
   points,
   radius: r,
@@ -62,7 +77,8 @@ export function Overlay({
   overview = false,
   pass,
 }) {
-  const size = (p) => (p.type === 'control' ? r : r * 1.25)
+  const size = (p) => symbolSize(p, r)
+  const ring = (r, gaps) => (gaps?.length ? <path d={outline(r, gaps)} /> : <circle r={r} />)
   const lines = overview
     ? []
     : points.slice(1).map((b, j) => {
@@ -87,8 +103,7 @@ export function Overlay({
     ),
   )
   const symbols = points.map((p, i) => {
-    const next = points[i + 1]
-    const turn = next && !overview ? (Math.atan2(next.y - p.y, next.x - p.x) * 180) / Math.PI : -90
+    const turn = startTurn(p, overview ? null : points[i + 1])
     const label = labels.get(i)
     // A repeated visit is part of the first marker.
     return p.type === 'control' && !label ? null : { p, i, turn, label }
@@ -99,15 +114,17 @@ export function Overlay({
     const { p, i, turn } = symbol
     return (
       <g key={i} transform={`translate(${p.x} ${p.y})`} data-point={last ? i : undefined}>
-        {p.type === 'start' ? (
+        {p.type === 'start' && p.gaps?.length ? (
+          <path d={outline(triangle(r, turn), p.gaps)} />
+        ) : p.type === 'start' ? (
           <polygon
             points={`${1.25 * r},0 ${-0.625 * r},${-1.08 * r} ${-0.625 * r},${1.08 * r}`}
             transform={`rotate(${turn})`}
           />
         ) : (
-          <circle r={size(p)} />
+          ring(size(p), p.gaps)
         )}
-        {p.type === 'finish' && <circle r={r * 0.89} />}
+        {p.type === 'finish' && ring(r * 0.89, p.gaps)}
         {last && !printing && <circle r={size(p) + 4} fill="transparent" stroke="none" />}
       </g>
     )
@@ -190,6 +207,45 @@ export function Overlay({
           />
           {preview.after != null && <path d={`M${-r / 2} 0H${r / 2}M0 ${-r / 2}V${r / 2}`} />}
         </g>
+      )}
+    </g>
+  )
+}
+
+// Handles for the gaps of one symbol. Drag along the symbol to add a gap.
+function CutTool({ point, radius, turn }) {
+  const { type, gaps = [] } = point
+  const shape = type === 'start' ? triangle(radius, turn) : symbolSize(point, radius)
+  const at = (angle) => {
+    if (type === 'start') return edgePoint(shape, angle)
+    const { x, y } = direction(angle)
+    return { x: x * shape, y: y * shape }
+  }
+  return (
+    <g className="cutTool" transform={`translate(${point.x} ${point.y})`} fill="none">
+      <path
+        d={outline(shape, gaps, false)}
+        stroke="#fb692d"
+        strokeWidth="1.5"
+        strokeDasharray="2 3"
+      />
+      <g data-cut="ring" stroke="transparent" strokeWidth="24" pointerEvents="stroke">
+        {type === 'start' ? (
+          <polygon points={shape.map((p) => p.x + ',' + p.y).join(' ')} />
+        ) : (
+          <circle r={shape} />
+        )}
+      </g>
+      {gaps.flatMap((gap, i) =>
+        ['from', 'to'].map((edge) => {
+          const { x, y } = at(gap[edge])
+          return (
+            <g key={edge + i} data-cut={edge + ':' + i} transform={`translate(${x} ${y})`}>
+              <circle r="11" fill="transparent" />
+              <circle r="5" fill="white" stroke="#fb692d" strokeWidth="2" />
+            </g>
+          )
+        }),
       )}
     </g>
   )
@@ -360,6 +416,7 @@ export function MapView({
   viewRef,
   onArea,
   onAppearance,
+  onGaps,
   areaSet,
   onScale,
   available,
@@ -428,7 +485,13 @@ export function MapView({
       : null
   const screenUnit =
     clamp(3 * map.units * v.s, map.key === 'demo' ? (w < 500 ? 12 : 16) : 9, 36) / 3
-  const placing = !['select', 'pan'].includes(tool)
+  const placing = !['select', 'pan', 'cut'].includes(tool)
+  const cutting = tool === 'cut' ? points[selected] : null
+  const cutPoint = cutting && actual[selected]
+  function draftGaps(gaps) {
+    const same = (p) => p === cutting || (cutting.code && p.code === cutting.code)
+    setDraft(points.map((p) => (same(p) ? { ...p, gaps } : p)))
+  }
   const labelStyle = {
     radius: screenUnit * symbols.radius,
     numberSize: screenUnit * symbols.numberSize,
@@ -492,7 +555,9 @@ export function MapView({
     if (focus?.all && points.length) fitCourse()
     else if (focus && points[focus.i]) {
       const p = points[focus.i]
-      setView({ ...v, x: p.x, y: p.y })
+      // For a close look, zoom to the largest size at which symbols follow the map scale.
+      const s = focus.close ? Math.min(Math.max(v.s, 12 / map.units), fit * 128) : v.s
+      setView({ s, x: p.x, y: p.y })
     }
   }, [focus])
   useEffect(() => {
@@ -518,6 +583,12 @@ export function MapView({
       drag.current = { pinch: distance(a, b) }
       setDraft(null)
       setNumberDraft(null)
+      return
+    }
+    const handle = cutting && e.button === 0 ? e.target.closest('[data-cut]')?.dataset.cut : null
+    if (handle) {
+      const angle = angleTo(screen(cutting), p)
+      drag.current = { p, handle, start: angle, last: angle, by: 0, gaps: cutting.gaps ?? [] }
       return
     }
     const i = tool === 'select' && e.button === 0 ? pointAt(e) : -1
@@ -558,6 +629,17 @@ export function MapView({
     }
     if (!d.moved && distance(d.p, p) < 4) return
     d.moved = true
+    if (d.handle) {
+      // Follow the pointer around the symbol, also over north and past a half turn.
+      const angle = angleTo(screen(cutting), p)
+      d.by += turnBetween(d.last, angle)
+      d.last = angle
+      const [edge, index] = d.handle.split(':')
+      d.changed =
+        edge === 'ring' ? addGap(d.gaps, d.start, d.by) : moveEdge(d.gaps, +index, edge, d.by)
+      draftGaps(d.changed)
+      return
+    }
     const dx = (p.x - d.p.x) / d.v.s,
       dy = (p.y - d.p.y) / d.v.s
     if (d.number) {
@@ -578,6 +660,7 @@ export function MapView({
         x: clamp(old.x + dx, 0, map.width),
         y: clamp(old.y + dy, 0, map.height),
       }
+      delete next[d.i].gaps
       setDraft(next)
       d.next = next
     } else setView({ ...d.v, x: d.v.x - dx, y: d.v.y - dy })
@@ -590,6 +673,11 @@ export function MapView({
     setDraft(null)
     setNumberDraft(null)
     if ('pinch' in d || e.type === 'pointercancel') return
+    if (d.handle) {
+      const next = d.moved ? d.changed : d.handle === 'ring' ? removeGap(d.gaps, d.start) : d.gaps
+      if (next !== d.gaps && (d.moved || next.length < d.gaps.length)) onGaps(selected, next)
+      return
+    }
     if (d.numbers) onAppearance({ ...course.appearance, numbers: d.numbers })
     else if (d.next) move(d.next)
     else if (d.leg) add(d.insert ?? position(d.leg), d.leg.after, 'control')
@@ -650,10 +738,17 @@ export function MapView({
             points={actual.map(screen)}
             {...labelStyle}
             offsets={numberDraft ?? course.appearance?.numbers}
-            selected={selected}
+            selected={cutting ? null : selected}
             numbers={numbers}
             preview={preview}
           />
+          {cutPoint && (
+            <CutTool
+              point={screen(cutPoint)}
+              radius={labelStyle.radius}
+              turn={startTurn(cutPoint, course.overview ? null : points[selected + 1])}
+            />
+          )}
           <g
             className="editorLegend"
             onPointerDown={(e) => e.stopPropagation()}
@@ -786,6 +881,18 @@ export function MapView({
           <span style={{ width: scaleBar / scale }}>{Number(scaleBar.toPrecision(3))} m</span>1:
           {map.scale.toLocaleString('en-US')}
         </button>
+      )}
+      {cutting && (
+        <div className="float hint cutBar" role="group" aria-label="Cut tool">
+          <span>
+            Drag along the {cutting.type === 'start' ? 'triangle' : 'circle'} to cut it. Click a gap
+            to delete it.
+          </span>
+          <button disabled={!cutting.gaps?.length} onClick={() => onGaps(selected, [])}>
+            Reset {cutting.type === 'start' ? 'triangle' : 'circle'}
+          </button>
+          <button onClick={() => setTool('select')}>Done</button>
+        </div>
       )}
       {placing && (
         <button className="float hint" onClick={() => setTool('select')}>

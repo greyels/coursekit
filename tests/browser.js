@@ -461,7 +461,7 @@ try {
   await page.goto('about:blank')
   await page.close()
   assert.deepEqual(errors, [])
-  if (!process.env.TEST_MAP) await Promise.all([checkOverprint(), checkNumbers()])
+  if (!process.env.TEST_MAP) await Promise.all([checkOverprint(), checkNumbers(), checkGaps()])
   console.log('Browser checks passed.', {
     xml: xml.length,
     png: png.length,
@@ -772,5 +772,158 @@ async function checkNumbers() {
   assert.ok(near(await middle(ring), before.ring, 0.5))
   if (process.env.SAVE_IMAGES)
     await page.locator('.surface').screenshot({ path: process.env.SAVE_IMAGES + '/numbers.png' })
+  await context.close()
+}
+
+// Cut a control circle, the start and the finish. Check the drawing, saving and exports.
+async function checkGaps() {
+  const context = await browser.newContext({
+    viewport: { width: 1366, height: 768 },
+    hasTouch: true,
+  })
+  const page = await context.newPage()
+  page.setDefaultTimeout(10000)
+  const click = (name) => page.getByRole('button', { name, exact: true }).click()
+  const saved = async (i) =>
+    (await page.evaluate(() => JSON.parse(localStorage.getItem('coursekit:demo')))).courses.map(
+      (course) => course.points[i]?.gaps,
+    )
+  const ring = page.locator('.cutTool [data-cut="ring"] > *')
+  // A place on the symbol, in degrees clockwise from north.
+  const on = async (angle, reach = 1) => {
+    const t = await ring.evaluate((node) => {
+      const m = node.getScreenCTM()
+      return { x: m.e, y: m.f, r: Number(node.getAttribute('r')) }
+    })
+    const a = (angle * Math.PI) / 180
+    return { x: t.x + reach * t.r * Math.sin(a), y: t.y - reach * t.r * Math.cos(a) }
+  }
+  const drag = async (angles, reach) => {
+    const places = []
+    for (const angle of angles) places.push(await on(angle, reach))
+    await page.mouse.move(places[0].x, places[0].y)
+    await page.mouse.down()
+    for (const p of places.slice(1)) await page.mouse.move(p.x, p.y, { steps: 4 })
+    await page.mouse.up()
+  }
+  const close = (gaps, expected) => {
+    const flat = (list) => list.flatMap(({ from, to }) => [from, to])
+    const [a, b] = [flat(gaps ?? []), flat(expected)]
+    assert.equal(a.length, b.length, JSON.stringify(gaps))
+    a.forEach((n, i) =>
+      assert.ok(Math.abs(((n - b[i] + 540) % 360) - 180) <= 2, JSON.stringify(gaps)),
+    )
+  }
+  await page.goto(new URL('../dist/index.html', import.meta.url).href)
+  await page.waitForSelector('.surface img')
+  // A second course uses the same control.
+  await click('Switch course')
+  await click('Duplicate course')
+  await click('Duplicate')
+
+  await page.locator('.surface [data-point="4"] circle').last().click()
+  await click('Cut circle')
+  await ring.waitFor()
+  await drag([80, 100, 120])
+  close((await saved(4))[0], [{ from: 80, to: 120 }])
+  assert.deepEqual((await saved(4))[0], (await saved(4))[1], 'both courses show the gap')
+  // Counterclockwise over north.
+  await drag([20, 0, 340])
+  close((await saved(4))[1], [
+    { from: 80, to: 120 },
+    { from: 340, to: 20 },
+  ])
+  assert.equal(
+    await page.locator('.surface [data-pass="multiply"] [data-point="4"] path').count(),
+    1,
+  )
+  if (process.env.SAVE_IMAGES)
+    await page.locator('.map').screenshot({ path: process.env.SAVE_IMAGES + '/gaps.png' })
+  // Drag one end, then delete a gap with a click.
+  await drag([120, 140, 160])
+  close((await saved(4))[1], [
+    { from: 80, to: 160 },
+    { from: 340, to: 20 },
+  ])
+  const inside = await on(0)
+  await page.mouse.click(inside.x, inside.y)
+  close((await saved(4))[1], [{ from: 80, to: 160 }])
+  // The same with a finger.
+  const session = await context.newCDPSession(page)
+  const touch = (type, p) =>
+    session.send('Input.dispatchTouchEvent', { type, touchPoints: p ? [p] : [] })
+  await touch('touchStart', await on(220))
+  for (const angle of [230, 245, 260]) await touch('touchMove', await on(angle))
+  await touch('touchEnd')
+  close((await saved(4))[1], [
+    { from: 80, to: 160 },
+    { from: 220, to: 260 },
+  ])
+  await click('Done')
+  await page.reload()
+  await page.waitForSelector('.surface img')
+  assert.equal(await page.locator('.surface [data-point="4"] path').count(), 1)
+
+  // SVG, PNG, PDF and the preview draw the same path.
+  const wait = page.waitForEvent('download')
+  await click('Export')
+  await click('Vector map (.svg)')
+  const svg = (await readFile(await (await wait).path())).toString()
+  assert.ok(!svg.includes('cutTool'))
+  const arcs = await page.evaluate((text) => {
+    const doc = new DOMParser().parseFromString(text, 'image/svg+xml')
+    const path = doc.querySelector('[data-point="4"] path').getAttribute('d')
+    return path.split('M').slice(1).length
+  }, svg)
+  assert.equal(arcs, 2)
+  await click('Print area')
+  const inked = page.locator('.printWindow [data-pass="multiply"] [data-point="4"] path')
+  assert.equal((await inked.getAttribute('d')).split('M').length, 3)
+  await page.keyboard.press('Escape')
+
+  // Finish and start. The triangle has no radius, so use pixels from its center.
+  await page.locator('.surface [data-point="8"] circle').last().click()
+  await click('Cut circle')
+  await ring.waitFor()
+  await drag([10, 40, 70])
+  close((await saved(8))[1], [{ from: 10, to: 70 }])
+  assert.equal(await page.locator('.surface [data-point="8"] path').count(), 2)
+  await click('Undo')
+  assert.equal(await page.locator('.surface [data-point="8"] path').count(), 0)
+  await page.locator('.surface [data-point="0"] circle').last().click()
+  await click('Cut triangle')
+  await ring.waitFor()
+  const corner = await ring.evaluate((node) => {
+    const m = node.getScreenCTM()
+    return [...node.points].map((p) => ({ x: m.e + p.x, y: m.f + p.y }))
+  })
+  const [a, b, c] = corner
+  const between = (p, q, t) => ({ x: p.x + (q.x - p.x) * t, y: p.y + (q.y - p.y) * t })
+  const from = between(a, b, 0.6)
+  await page.mouse.move(from.x, from.y)
+  await page.mouse.down()
+  const to = between(b, c, 0.4)
+  for (const p of [b, to]) await page.mouse.move(p.x, p.y, { steps: 4 })
+  await page.mouse.up()
+  assert.equal((await saved(0))[1].length, 1)
+  const cutStart = page.locator('.surface [data-point="0"] path')
+  assert.equal(await cutStart.count(), 1)
+  // Two of three corners are left on the visible part, plus its two ends.
+  assert.equal((await cutStart.getAttribute('d')).split(/[ML]/).length - 1, 4)
+  await click('Reset triangle')
+  assert.equal(await cutStart.count(), 0)
+  await page.keyboard.press('Escape')
+  assert.equal(await page.locator('.cutBar').count(), 0)
+
+  // Moving the control removes its gaps on all courses.
+  await click('Fit course')
+  const box = await page.locator('.surface [data-point="4"] circle').first().boundingBox()
+  const at = { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+  await page.mouse.move(at.x, at.y)
+  await page.mouse.down()
+  await page.mouse.move(at.x + 15, at.y + 15, { steps: 4 })
+  await page.mouse.up()
+  await click('Move on all courses')
+  assert.ok((await saved(4)).every((gaps) => !gaps?.length))
   await context.close()
 }

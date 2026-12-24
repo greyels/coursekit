@@ -156,9 +156,13 @@ export function changeSite(project, code, replacement) {
       return {
         ...course,
         ...(appearance && { appearance }),
-        points: course.points.map((p) =>
-          p.type === 'control' && p.code === code ? { ...p, ...replacement } : p,
-        ),
+        points: course.points.map((p) => {
+          if (p.type !== 'control' || p.code !== code) return p
+          const next = { ...p, ...replacement }
+          // Gaps show map details at the old place.
+          if (!sameSite(p, next)) delete next.gaps
+          return next
+        }),
       }
     }),
   }
